@@ -1,0 +1,8 @@
+// Публичные ключи Supabase — их можно держать в приложении, доступ режут RLS-политики.
+// Ключ Anthropic сюда НЕ кладём никогда: он живёт только в секретах сервера.
+const supabaseUrl = 'https://sxgicmerscqclddkvtpd.supabase.co';
+const supabaseAnonKey =
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN4Z2ljbWVyc2NxY2xkZGt2dHBkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA4NzQ3MDksImV4cCI6MjEwNjQ1MDcwOX0.hbW0mA-pbSHd9aRDuNxOLxDwn1aybjlyLc3m0mUnn18';
+
+// TODO: заменить на настоящую страницу перед публикацией в сторе
+const privacyPolicyUrl = 'https://example.com/privacy';

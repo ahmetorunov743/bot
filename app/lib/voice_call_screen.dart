@@ -1,0 +1,461 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
+import 'package:record/record.dart' hide IosAudioCategory;
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'main.dart';
+import 'theme.dart';
+
+/// Голосовой звонок корешу через Gemini Live.
+/// Ключ Gemini на телефон не попадает: сервер (voice-token) выдаёт одноразовый
+/// токен, в котором уже зашиты модель, голос и характер кореша.
+/// Возвращает id диалога, куда сохранилась расшифровка (или null).
+class VoiceCallScreen extends StatefulWidget {
+  const VoiceCallScreen({super.key, this.conversationId});
+  final String? conversationId;
+
+  @override
+  State<VoiceCallScreen> createState() => _VoiceCallScreenState();
+}
+
+enum _Phase { connecting, listening, speaking, ended }
+
+class _Turn {
+  _Turn(this.role);
+  final String role; // user | assistant
+  final StringBuffer text = StringBuffer();
+}
+
+class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProviderStateMixin {
+  static const _wsBase =
+      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
+  static const _maxCall = Duration(minutes: 9, seconds: 30); // соединение Live живёт ~10 минут
+
+  final _recorder = AudioRecorder();
+  late final AnimationController _pulse =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat(reverse: true);
+
+  WebSocketChannel? _ws;
+  StreamSubscription? _wsSub;
+  StreamSubscription<Uint8List>? _micSub;
+  Timer? _ticker;
+
+  _Phase _phase = _Phase.connecting;
+  String _status = 'Дозваниваюсь до кореша…';
+  String? _error;
+  bool _muted = false;
+  bool _closing = false;
+  bool _playerReady = false;
+  double _level = 0; // громкость микрофона для анимации
+  final _started = DateTime.now();
+  Duration _elapsed = Duration.zero;
+
+  String? _callId;
+  String? _convId;
+  final List<_Turn> _turns = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _convId = widget.conversationId;
+    _start();
+  }
+
+  // ---------- старт звонка ----------
+
+  Future<void> _start() async {
+    // 1. Микрофон
+    bool allowed = false;
+    try {
+      allowed = await _recorder.hasPermission();
+    } catch (_) {}
+    if (!allowed) {
+      return _fail('Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.');
+    }
+
+    // 2. Токен у нашего сервера (тут же проверяются лимиты)
+    Map<String, dynamic> t;
+    try {
+      final res = await supa.functions
+          .invoke('voice-token', body: {'action': 'token', 'conversation_id': _convId})
+          .timeout(const Duration(seconds: 25));
+      t = (res.data as Map).cast<String, dynamic>();
+    } on FunctionException catch (e) {
+      final d = e.details;
+      return _fail(d is Map && d['reply'] is String ? d['reply'] as String : 'Сервер не дал позвонить. Попробуй позже.');
+    } catch (_) {
+      return _fail('Нет связи с сервером 😕 Проверь интернет.');
+    }
+    if (!mounted || _closing) return;
+    _callId = t['call_id'] as String?;
+    _convId = (t['conversation_id'] as String?) ?? _convId;
+
+    // 3. WebSocket напрямую к Gemini Live с одноразовым токеном
+    try {
+      final uri = Uri.parse('$_wsBase?access_token=${Uri.encodeQueryComponent(t['token'] as String)}');
+      final ws = WebSocketChannel.connect(uri);
+      _ws = ws;
+      await ws.ready.timeout(const Duration(seconds: 15));
+      _wsSub = ws.stream.listen(_onServer, onDone: _onWsClosed, onError: (_) => _onWsClosed());
+      // Конфиг (модель, голос, промпт) уже зашит в токен — сервер Google берёт его оттуда
+      ws.sink.add(jsonEncode({
+        'setup': {'model': 'models/${t['model']}'}
+      }));
+    } catch (_) {
+      return _fail('Не получилось соединиться с голосом 😕 Проверь интернет и попробуй ещё раз.');
+    }
+
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() => _elapsed = DateTime.now().difference(_started));
+      if (_elapsed >= _maxCall) _hangUp(reason: 'Время звонка вышло, брат. Набери ещё раз, если надо.');
+    });
+  }
+
+  Future<void> _startAudio() async {
+    // Плеер ответа: 24 кГц, 16 бит, моно
+    await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1, iosAudioCategory: IosAudioCategory.playAndRecord);
+    FlutterPcmSound.setFeedThreshold(4800);
+    FlutterPcmSound.setFeedCallback(_onFeed);
+    _playerReady = true;
+
+    // Микрофон: 16 кГц PCM16 моно, с шумо- и эхоподавлением (иначе кореш слышит сам себя)
+    final stream = await _recorder.startStream(const RecordConfig(
+      encoder: AudioEncoder.pcm16bits,
+      sampleRate: 16000,
+      numChannels: 1,
+      echoCancel: true,
+      noiseSuppress: true,
+      autoGain: true,
+      androidConfig: AndroidRecordConfig(
+        audioSource: AndroidAudioSource.voiceCommunication,
+        audioManagerMode: AudioManagerMode.modeInCommunication,
+        speakerphone: true,
+      ),
+    ));
+    _micSub = stream.listen(_onMic);
+
+    // Кореш здоровается первым
+    _send({
+      'realtimeInput': {'text': 'Алло, это я, позвонил тебе.'}
+    });
+  }
+
+  // ---------- аудио ----------
+
+  void _onMic(Uint8List chunk) {
+    if (_muted || _closing || chunk.isEmpty) return;
+    _send({
+      'realtimeInput': {
+        'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}
+      }
+    });
+    // Уровень громкости для анимации
+    final bd = ByteData.sublistView(chunk);
+    var peak = 0;
+    for (var i = 0; i + 1 < chunk.length; i += 32) {
+      peak = math.max(peak, bd.getInt16(i, Endian.little).abs());
+    }
+    final lvl = (peak / 32768).clamp(0.0, 1.0);
+    if (mounted && (lvl - _level).abs() > 0.05) setState(() => _level = lvl);
+  }
+
+  void _onFeed(int remaining) {
+    if (remaining == 0 && _phase == _Phase.speaking && mounted) {
+      setState(() {
+        _phase = _Phase.listening;
+        _status = 'Слушаю тебя…';
+      });
+    }
+  }
+
+  Future<void> _playChunk(String b64) async {
+    if (!_playerReady) return;
+    final bytes = base64Decode(b64);
+    await FlutterPcmSound.feed(PcmArrayInt16(bytes: ByteData.sublistView(bytes)));
+    if (_phase != _Phase.speaking && mounted) {
+      setState(() {
+        _phase = _Phase.speaking;
+        _status = 'Кореш говорит…';
+      });
+    }
+  }
+
+  /// Перебили (barge-in): мгновенно глушим то, что ещё не доиграло
+  Future<void> _stopPlayback() async {
+    if (!_playerReady) return;
+    _playerReady = false;
+    await FlutterPcmSound.release();
+    await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1, iosAudioCategory: IosAudioCategory.playAndRecord);
+    FlutterPcmSound.setFeedThreshold(4800);
+    _playerReady = true;
+    if (mounted) {
+      setState(() {
+        _phase = _Phase.listening;
+        _status = 'Слушаю тебя…';
+      });
+    }
+  }
+
+  // ---------- протокол Live ----------
+
+  void _send(Map<String, dynamic> msg) {
+    if (_closing) return;
+    try {
+      _ws?.sink.add(jsonEncode(msg));
+    } catch (_) {}
+  }
+
+  void _onServer(dynamic raw) {
+    Map<String, dynamic> m;
+    try {
+      final s = raw is String ? raw : utf8.decode(raw as List<int>);
+      m = (jsonDecode(s) as Map).cast<String, dynamic>();
+    } catch (_) {
+      return;
+    }
+
+    if (m.containsKey('setupComplete')) {
+      setState(() {
+        _phase = _Phase.listening;
+        _status = 'На связи. Говори!';
+      });
+      _startAudio().catchError((_) => _fail('Не смог включить микрофон или динамик.'));
+      return;
+    }
+    if (m.containsKey('goAway')) {
+      _hangUp(reason: 'Связь скоро оборвётся — звонок завершён. Набери ещё раз.');
+      return;
+    }
+    final sc = m['serverContent'];
+    if (sc is! Map) return;
+
+    if (sc['interrupted'] == true) _stopPlayback();
+
+    final parts = (sc['modelTurn'] is Map ? sc['modelTurn']['parts'] : null) as List?;
+    for (final p in parts ?? const []) {
+      final data = p is Map && p['inlineData'] is Map ? p['inlineData']['data'] : null;
+      if (data is String) _playChunk(data);
+    }
+    final inText = sc['inputTranscription'] is Map ? sc['inputTranscription']['text'] : null;
+    if (inText is String && inText.isNotEmpty) _addTranscript('user', inText);
+    final outText = sc['outputTranscription'] is Map ? sc['outputTranscription']['text'] : null;
+    if (outText is String && outText.isNotEmpty) _addTranscript('assistant', outText);
+  }
+
+  void _addTranscript(String role, String piece) {
+    if (_turns.isEmpty || _turns.last.role != role) _turns.add(_Turn(role));
+    _turns.last.text.write(piece);
+  }
+
+  void _onWsClosed() {
+    if (_closing) return;
+    final code = _ws?.closeCode;
+    final reason = (_ws?.closeReason ?? '').toLowerCase();
+    if (_phase == _Phase.connecting && (reason.contains('token') || reason.contains('expire') || reason.contains('auth') || code == 1008)) {
+      _hangUp(reason: 'Токен звонка истёк или уже использован. Нажми «Позвонить» ещё раз.');
+    } else if (reason.contains('quota') || reason.contains('resource')) {
+      _hangUp(reason: 'Бесплатные голосовые мозги сейчас перегружены 😵 Попробуй позже.');
+    } else {
+      _hangUp(reason: 'Связь оборвалась 📵 Проверь интернет и набери ещё раз.');
+    }
+  }
+
+  // ---------- завершение ----------
+
+  void _fail(String msg) => _hangUp(reason: msg);
+
+  Future<void> _hangUp({String? reason}) async {
+    if (_closing) return;
+    _closing = true;
+    _ticker?.cancel();
+    if (mounted) {
+      setState(() {
+        _phase = _Phase.ended;
+        _error = reason;
+        _status = reason == null ? 'Сохраняю разговор…' : 'Звонок завершён';
+      });
+    }
+    await _micSub?.cancel();
+    try {
+      await _recorder.stop();
+    } catch (_) {}
+    try {
+      await FlutterPcmSound.release();
+    } catch (_) {}
+    _playerReady = false;
+    await _wsSub?.cancel();
+    try {
+      await _ws?.sink.close();
+    } catch (_) {}
+
+    await _saveTranscript();
+    if (reason == null && mounted) Navigator.of(context).pop(_convId);
+  }
+
+  Future<void> _saveTranscript() async {
+    final turns = _turns
+        .map((t) => {'role': t.role, 'text': t.text.toString().trim()})
+        .where((t) => (t['text'] as String).isNotEmpty)
+        .toList();
+    if (_callId == null || turns.isEmpty) return;
+    try {
+      final res = await supa.functions.invoke('voice-token', body: {
+        'action': 'save',
+        'call_id': _callId,
+        'conversation_id': _convId,
+        'turns': turns,
+      }).timeout(const Duration(seconds: 20));
+      final id = (res.data as Map?)?['conversation_id'];
+      if (id is String) _convId = id;
+    } catch (_) {
+      if (mounted && _error == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Расшифровку звонка сохранить не вышло')));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    if (!_closing) {
+      _closing = true;
+      _micSub?.cancel();
+      _recorder.stop().catchError((_) => null);
+      FlutterPcmSound.release().catchError((_) {});
+      _wsSub?.cancel();
+      _ws?.sink.close();
+      _ticker?.cancel();
+    }
+    _recorder.dispose();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  // ---------- UI ----------
+
+  String get _time {
+    final m = _elapsed.inMinutes.toString().padLeft(2, '0');
+    final s = (_elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final speaking = _phase == _Phase.speaking;
+    final ended = _phase == _Phase.ended;
+    return PopScope(
+      canPop: ended,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _hangUp();
+      },
+      child: Scaffold(
+        backgroundColor: kBg,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+            child: Column(children: [
+              const Text('Кореш с района', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text(ended ? 'звонок завершён' : _time, style: const TextStyle(color: Colors.white54)),
+              const Spacer(),
+              AnimatedBuilder(
+                animation: _pulse,
+                builder: (_, __) {
+                  final base = ended ? 0.0 : (speaking ? 0.18 : 0.06 + _level * 0.5);
+                  final scale = 1 + base * (0.6 + 0.4 * _pulse.value);
+                  return Stack(alignment: Alignment.center, children: [
+                    Transform.scale(
+                      scale: scale * 1.25,
+                      child: Container(
+                        width: 170,
+                        height: 170,
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: kAccent.withValues(alpha: ended ? 0.05 : 0.15)),
+                      ),
+                    ),
+                    Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        width: 150,
+                        height: 150,
+                        decoration: const BoxDecoration(shape: BoxShape.circle, color: kAccent),
+                        alignment: Alignment.center,
+                        child: const Text('🤙', style: TextStyle(fontSize: 64)),
+                      ),
+                    ),
+                  ]);
+                },
+              ),
+              const SizedBox(height: 32),
+              Text(_error ?? _status,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, color: _error != null ? Colors.orangeAccent : Colors.white70)),
+              if (_phase == _Phase.connecting) ...[
+                const SizedBox(height: 16),
+                const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+              ],
+              const Spacer(),
+              if (!ended)
+                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  _RoundButton(
+                    icon: _muted ? Icons.mic_off : Icons.mic,
+                    label: _muted ? 'Включить' : 'Замьютить',
+                    color: _muted ? Colors.white : Colors.white24,
+                    iconColor: _muted ? Colors.black : Colors.white,
+                    onTap: () {
+                      setState(() => _muted = !_muted);
+                      // Сообщаем, что поток с микрофона на паузе, чтобы кореш не ждал продолжения
+                      if (_muted) _send({'realtimeInput': {'audioStreamEnd': true}});
+                    },
+                  ),
+                  _RoundButton(
+                    icon: Icons.call_end,
+                    label: 'Завершить',
+                    color: Colors.redAccent,
+                    iconColor: Colors.white,
+                    onTap: () => _hangUp(),
+                  ),
+                ])
+              else
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(_convId),
+                  child: const Text('Вернуться в чат'),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.icon, required this.label, required this.color, required this.iconColor, required this.onTap});
+  final IconData icon;
+  final String label;
+  final Color color;
+  final Color iconColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Material(
+        color: color,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(width: 72, height: 72, child: Icon(icon, color: iconColor, size: 32)),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(label, style: const TextStyle(color: Colors.white70)),
+    ]);
+  }
+}

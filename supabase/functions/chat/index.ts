@@ -1,0 +1,339 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
+
+// Бесплатным — дешёвая модель, премиуму — умная
+const MODEL_FREE = Deno.env.get("KORESH_MODEL_FREE") ?? "claude-haiku-5-5";
+const MODEL_PREMIUM = Deno.env.get("KORESH_MODEL_PREMIUM") ?? "claude-opus-5-5";
+const FREE_DAILY_LIMIT = Number(Deno.env.get("FREE_DAILY_LIMIT") ?? "30");
+const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
+const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
+// Предохранитель кошелька: сколько сообщений в сутки на ВЕСЬ сервис
+const GLOBAL_DAILY_LIMIT = Number(Deno.env.get("GLOBAL_DAILY_LIMIT") ?? "3000");
+const HISTORY_MAX_CHARS = 24000; // чтобы длинная история не жрала деньги
+const HISTORY_SIZE = 30; // сколько последних сообщений диалога отдаём модели
+const FACTS_EVERY = 10; // раз в N сообщений обновляем память
+const MAX_INPUT_CHARS = 4000;
+
+const API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
+const anthropic = API_KEY ? new Anthropic({ apiKey: API_KEY, timeout: 60_000, maxRetries: 2 }) : null;
+// Бесплатный запасной вариант: Google Gemini (работает, если ключа Claude нет)
+const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
+// Цепочка моделей: если первая перегружена, пробуем следующую
+const GEMINI_MODELS = (Deno.env.get("GEMINI_MODEL") ?? "gemini-flash-latest,gemini-flash-lite-latest,gemini-2.5-flash,gemini-2.5-flash-lite")
+  .split(",").map((m) => m.trim()).filter(Boolean);
+// Groq (docs: console.groq.com/docs/models): быстрый, есть бесплатный план. Приоритет выше Gemini.
+const GROQ_KEY = Deno.env.get("GROQ_API_KEY");
+const GROQ_MODELS = (Deno.env.get("GROQ_MODEL") ?? "openai/gpt-oss-120b,openai/gpt-oss-20b")
+  .split(",").map((m) => m.trim()).filter(Boolean);
+const hasBrain = Boolean(anthropic || GROQ_KEY || GEMINI_KEY);
+const admin = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+type Msg = { role: "user" | "assistant"; content: string };
+
+// Gemini через REST: роли user/model, системный промпт отдельно
+async function askGemini(system: string, messages: Msg[], maxTokens: number): Promise<string | null> {
+  let lastErr: Error | null = null;
+  const deadline = Date.now() + 45_000;
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) throw lastErr ?? new Error("gemini 503: timeout");
+      try {
+        return await askGeminiModel(model, system, messages, maxTokens);
+      } catch (e) {
+        lastErr = e as Error;
+        const status = Number((e as Error).message.match(/^gemini (\d+)/)?.[1] ?? 0);
+        console.error(`gemini ${model} attempt ${attempt + 1}:`, (e as Error).message.slice(0, 200));
+        if (status === 404 || status === 400) break; // модели нет — сразу к следующей
+        if (status === 503 || status === 500 || status === 429 || !status) {
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw e; // 401/403 — ключ кривой, нет смысла крутить
+      }
+    }
+  }
+  throw lastErr ?? new Error("gemini: no models");
+}
+
+async function askGeminiModel(model: string, system: string, messages: Msg[], maxTokens: number): Promise<string | null> {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY! },
+      signal: AbortSignal.timeout(25_000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
+        // запас под «размышления» модели, иначе ответ обрежется
+        generationConfig: { maxOutputTokens: maxTokens + 4000 },
+        // мат — не травля: пропускаем всё, кроме реально жёсткого
+        safetySettings: ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT"].map((c) => ({
+          category: `HARM_CATEGORY_${c}`,
+          threshold: "BLOCK_ONLY_HIGH",
+        })),
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`gemini ${res.status}: ${(await res.text()).slice(0, 500)}`);
+  const data = await res.json();
+  if (data.promptFeedback?.blockReason) return null;
+  const cand = data.candidates?.[0];
+  if (!cand || cand.finishReason === "SAFETY") return null;
+  // deno-lint-ignore no-explicit-any
+  const text = (cand.content?.parts ?? []).filter((p: any) => p.text && !p.thought).map((p: any) => p.text).join("").trim();
+  return text || null;
+}
+
+// Groq через OpenAI-совместимый Chat Completions; если модель перегружена — следующая
+async function askGroq(system: string, messages: Msg[], maxTokens: number): Promise<string | null> {
+  let lastErr: Error | null = null;
+  const deadline = Date.now() + 45_000;
+  for (const model of GROQ_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) throw lastErr ?? new Error("groq 503: timeout");
+      try {
+        const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_KEY}` },
+          signal: AbortSignal.timeout(25_000),
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "system", content: system }, ...messages],
+            // gpt-oss думает перед ответом: думаем мало и прячем мысли, плюс запас токенов под них
+            reasoning_effort: "low",
+            include_reasoning: false,
+            max_completion_tokens: maxTokens + 2000,
+            temperature: 0.9,
+          }),
+        });
+        if (!res.ok) throw new Error(`groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        const data = await res.json();
+        const text = String(data.choices?.[0]?.message?.content ?? "").trim();
+        return text || null;
+      } catch (e) {
+        lastErr = e as Error;
+        const status = Number((e as Error).message.match(/^groq (\d+)/)?.[1] ?? 0);
+        console.error(`groq ${model} attempt ${attempt + 1}:`, (e as Error).message.slice(0, 200));
+        if (status === 404 || status === 400) break; // модели нет или не принимает параметры — к следующей
+        if (status === 429 || status >= 500 || !status) {
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        throw e; // 401/403 — ключ кривой
+      }
+    }
+  }
+  throw lastErr ?? new Error("groq: no models");
+}
+
+// Модель: low effort для лёгкого чата; при отказе — серверный фолбэк
+async function ask(model: string, system: string, messages: Msg[], maxTokens: number) {
+  if (!anthropic) {
+    if (GROQ_KEY) return askGroq(system, messages, maxTokens);
+    if (GEMINI_KEY) return askGemini(system, messages, maxTokens);
+    throw new Error("no AI key is set");
+  }
+  // deno-lint-ignore no-explicit-any
+  const params: any = {
+    model,
+    max_tokens: maxTokens,
+    system,
+    messages,
+    output_config: { effort: "low" },
+  };
+  // Серверный фолбэк при отказе есть только у старших моделей
+  if (!model.startsWith("claude-haiku")) {
+    params.betas = ["server-side-fallback-2026-07-01"];
+    params.fallbacks = "default";
+  }
+  const res = await anthropic!.beta.messages.create(params);
+  if (res.stop_reason === "refusal") return null;
+  // deno-lint-ignore no-explicit-any
+  const text = res.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+  return text || null;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const TITLE_PROMPT =
+  "Придумай название для чата по его началу: 3–5 слов, по-русски, без кавычек, без точки в конце, без эмодзи. Ответь только названием.";
+
+async function makeTitle(userText: string, reply: string): Promise<string | null> {
+  const raw = await ask(MODEL_FREE, TITLE_PROMPT, [{
+    role: "user",
+    content: `Юзер: ${userText.slice(0, 1000)}\nКореш: ${reply.slice(0, 1000)}`,
+  }], 60);
+  if (!raw) return null;
+  const t = raw.split("\n")[0].replace(/["«»“”.]/g, "").trim();
+  return t ? t.slice(0, 60) : null;
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  if (!hasBrain) {
+    console.error("no AI key: set ANTHROPIC_API_KEY, GROQ_API_KEY or GEMINI_API_KEY");
+    return json({ error: "config", reply: "Брат, у меня мозги не подключены: хозяин ещё не вставил ключ нейросети на сервере." }, 503);
+  }
+
+  // 1. Кто пишет
+  const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
+  const { data: auth, error: authErr } = await admin.auth.getUser(token);
+  if (authErr || !auth.user) return json({ error: "unauthorized" }, 401);
+  const userId = auth.user.id;
+
+  let text = "";
+  let convId: string | null = null;
+  try {
+    const body = await req.json();
+    text = String(body.message ?? "").trim();
+    if (typeof body.conversation_id === "string" && UUID_RE.test(body.conversation_id)) convId = body.conversation_id;
+  } catch { /* пусто */ }
+  if (!text) return json({ error: "empty" }, 400);
+  if (text.length > MAX_INPUT_CHARS) {
+    return json({ error: "too_long", reply: `Брат, это простыня 😅 Давай покороче, до ${MAX_INPUT_CHARS} символов.` }, 413);
+  }
+
+  // 2. Профиль
+  let { data: profile } = await admin.from("profiles").select("*").eq("id", userId).maybeSingle();
+  if (!profile) {
+    const ins = await admin.from("profiles").upsert({ id: userId }).select().single();
+    profile = ins.data;
+  }
+  if (!profile) return json({ error: "profile", reply: "Бля, не смог тебя найти. Перезапусти приложение." }, 500);
+
+  // 3. Лимит
+  const { data: bump, error: usageErr } = await admin.rpc("bump_all", { p_user: userId }).single();
+  if (usageErr || !bump) return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
+  // deno-lint-ignore no-explicit-any
+  const { day_count: used, minute_count: perMinute, global_count: globalUsed } = bump as any;
+  const dailyLimit = profile.is_premium ? PREMIUM_DAILY_LIMIT : FREE_DAILY_LIMIT;
+  if (perMinute > PER_MINUTE_LIMIT) {
+    return json({ error: "flood", reply: "Тормози, брат, ты строчишь как пулемёт 😅 Дай минутку." }, 429);
+  }
+  if (globalUsed > GLOBAL_DAILY_LIMIT) {
+    console.error("GLOBAL_DAILY_LIMIT reached", globalUsed);
+    await admin.rpc("refund_usage", { p_user: userId });
+    return json({ error: "global_limit", reply: "Брат, сегодня на районе аншлаг, я заебался 😵 Загляни завтра." }, 503);
+  }
+  if (used > dailyLimit) {
+    return json({
+      error: "limit",
+      reply: profile.is_premium
+        ? "Брат, даже для премиума на сегодня хватит 😅 Завтра продолжим."
+        : "Брат, на сегодня бесплатные сообщения всё 😅 Завтра продолжим, или подключай премиум.",
+    }, 429);
+  }
+
+  // 4. Диалог: чужой или удалённый = как будто его нет, создадим новый
+  let conv: { id: string; title: string } | null = null;
+  if (convId) {
+    const { data } = await admin.from("conversations").select("id, title")
+      .eq("id", convId).eq("user_id", userId).maybeSingle();
+    conv = data;
+  }
+  const { data: rows } = conv
+    ? await admin
+      .from("messages")
+      .select("role, content")
+      .eq("conversation_id", conv.id)
+      .order("created_at", { ascending: false })
+      .limit(HISTORY_SIZE)
+    : { data: [] as Msg[] };
+  const history: Msg[] = (rows ?? []).reverse();
+  const isFirst = history.length === 0;
+  // Обрезаем старое, если история слишком длинная
+  let total = history.reduce((n, m) => n + m.content.length, 0);
+  while (history.length && total > HISTORY_MAX_CHARS) total -= history.shift()!.content.length;
+  // API требует, чтобы диалог начинался с user
+  while (history.length && history[0].role !== "user") history.shift();
+
+  // 5. Ответ кореша
+  let reply: string | null = null;
+  try {
+    reply = await ask(
+      profile.is_premium ? MODEL_PREMIUM : MODEL_FREE,
+      buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }),
+      [...history, { role: "user", content: text }],
+      2000,
+    );
+  } catch (e) {
+    console.error("anthropic error", e);
+    await admin.rpc("refund_usage", { p_user: userId });
+    if (/(gemini|groq) (429|5\d\d)/.test(String(e))) {
+      return json({ error: "ai_quota", reply: "Брат, бесплатные мозги щас перегружены 😵 Попробуй через пару минут." }, 503);
+    }
+    return json({ error: "ai", reply: "Бля, брат, связь барахлит. Повтори через минутку." }, 502);
+  }
+  if (!reply) reply = "Не, брат, в это я не впрягаюсь. Давай о чём-нибудь другом.";
+
+  // Сохраняем пару только после успешного ответа, чтобы история не ломалась
+  if (!conv) {
+    const { data, error } = await admin.from("conversations").insert({ user_id: userId }).select("id, title").single();
+    if (error || !data) {
+      console.error("conversation create error", error?.message);
+      return json({ error: "conversation", reply: "Бля, не смог завести чат. Повтори." }, 500);
+    }
+    conv = data;
+  }
+  const { data: savedUser } = await admin
+    .from("messages")
+    .insert({ user_id: userId, conversation_id: conv.id, role: "user", content: text })
+    .select("id")
+    .single();
+  const { data: savedBot } = await admin
+    .from("messages")
+    .insert({ user_id: userId, conversation_id: conv.id, role: "assistant", content: reply })
+    .select("id")
+    .single();
+
+  await admin.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conv.id);
+
+  // Заголовок чата после первого ответа (в фоне, юзер не ждёт)
+  if (isFirst && conv.title === "Новый чат") {
+    const convRef = conv.id;
+    const titleJob = makeTitle(text, reply)
+      .then(async (title) => {
+        if (title) await admin.from("conversations").update({ title }).eq("id", convRef).eq("title", "Новый чат");
+      })
+      .catch((e) => console.error("title error", String(e).slice(0, 200)));
+    // @ts-ignore EdgeRuntime есть в Supabase
+    EdgeRuntime.waitUntil(titleJob);
+  }
+
+  // 6. Раз в N сообщений обновляем память (не задерживая ответ)
+  if (used % FACTS_EVERY === 0) {
+    const recent = [...history.slice(-20), { role: "user", content: text }, { role: "assistant", content: reply }]
+      .map((m) => `${m.role === "user" ? "Он" : "Кореш"}: ${m.content}`)
+      .join("\n");
+    const job = ask(MODEL_FREE, FACTS_PROMPT, [{
+      role: "user",
+      content: `Текущие заметки:\n${profile.facts || "(пусто)"}\n\nПереписка:\n${recent}`,
+    }], 1500)
+      .then(async (facts) => {
+        if (facts) await admin.from("profiles").update({ facts: facts.slice(0, 4000) }).eq("id", userId);
+      })
+      .catch((e) => console.error("facts error", e));
+    // @ts-ignore EdgeRuntime есть в Supabase
+    EdgeRuntime.waitUntil(job);
+  }
+
+  return json({
+    reply,
+    conversation_id: conv.id,
+    user_message_id: savedUser?.id,
+    message_id: savedBot?.id,
+    left: profile.is_premium ? null : Math.max(0, dailyLimit - used),
+  });
+});

@@ -1,0 +1,192 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { buildSystemPrompt } from "./persona.ts";
+
+// Голосовой режим Кореша через Gemini Live.
+// action "token": проверяет лимиты и выдаёт одноразовый ephemeral-токен,
+//   в который на сервере зашиты модель, голос и системный промпт (клиент их не поменяет).
+// action "save": сохраняет расшифровку звонка в диалог (один раз на звонок).
+
+const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
+// Актуальная модель Live с нативным аудио (docs: aistudio.google.com/docs/live-api)
+const VOICE_MODEL = Deno.env.get("VOICE_MODEL") ?? "gemini-4-live";
+const VOICE_NAME = Deno.env.get("VOICE_NAME") ?? "Orus";
+const FREE_DAILY_LIMIT = Number(Deno.env.get("FREE_DAILY_LIMIT") ?? "30");
+const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
+const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
+const GLOBAL_DAILY_LIMIT = Number(Deno.env.get("GLOBAL_DAILY_LIMIT") ?? "3000");
+const CALL_MINUTES = 10; // одно соединение Live живёт ~10 минут
+const MAX_TURNS = 200;
+const MAX_TURN_CHARS = 4000;
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const VOICE_RULES = `
+
+## Ты сейчас говоришь голосом (созвон)
+- Это живой звонок: отвечай коротко, 1–3 фразы, как по телефону. Без списков, markdown и эмодзи.
+- Говори по-русски (если кореш перешёл на другой язык — подстройся).
+- Если тебя перебили — не обижайся, слушай и отвечай на новое.
+- Начни звонок сам: коротко поздоровайся по-пацански.`;
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return json({ error: "method" }, 405);
+  if (!GEMINI_KEY) {
+    console.error("voice: GEMINI_API_KEY is not set");
+    return json({ error: "config", reply: "Голос пока не подключён на сервере." }, 503);
+  }
+
+  const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
+  const { data: auth, error: authErr } = await admin.auth.getUser(token);
+  if (authErr || !auth.user) return json({ error: "unauthorized" }, 401);
+  const userId = auth.user.id;
+
+  // deno-lint-ignore no-explicit-any
+  let body: any = {};
+  try {
+    body = await req.json();
+  } catch { /* пусто */ }
+  const convId = typeof body.conversation_id === "string" && UUID_RE.test(body.conversation_id)
+    ? body.conversation_id
+    : null;
+
+  if (body.action === "save") return save(userId, body, convId);
+  if (body.action !== "token") return json({ error: "action" }, 400);
+
+  // 1. Профиль и лимиты (те же счётчики, что у текста: звонок = 1 сообщение)
+  const { data: profile } = await admin.from("profiles").select("name, mat, facts, is_premium").eq("id", userId).maybeSingle();
+  if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
+
+  const { data: bump, error: usageErr } = await admin.rpc("bump_all", { p_user: userId }).single();
+  if (usageErr || !bump) return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
+  // deno-lint-ignore no-explicit-any
+  const { day_count: used, minute_count: perMinute, global_count: globalUsed } = bump as any;
+  const dailyLimit = profile.is_premium ? PREMIUM_DAILY_LIMIT : FREE_DAILY_LIMIT;
+  if (perMinute > PER_MINUTE_LIMIT) {
+    return json({ error: "flood", reply: "Тормози, брат, слишком часто звонишь. Дай минутку." }, 429);
+  }
+  if (globalUsed > GLOBAL_DAILY_LIMIT) {
+    await admin.rpc("refund_usage", { p_user: userId });
+    return json({ error: "global_limit", reply: "Брат, сегодня на районе аншлаг. Набери завтра." }, 503);
+  }
+  if (used > dailyLimit) {
+    return json({
+      error: "limit",
+      reply: profile.is_premium
+        ? "Брат, на сегодня лимит даже для премиума всё. Завтра созвонимся."
+        : "Брат, бесплатный лимит на сегодня кончился. Завтра созвонимся, или подключай премиум.",
+    }, 429);
+  }
+
+  // 2. Диалог (только свой)
+  let convRef: string | null = null;
+  if (convId) {
+    const { data } = await admin.from("conversations").select("id").eq("id", convId).eq("user_id", userId).maybeSingle();
+    convRef = data?.id ?? null;
+  }
+
+  // 3. Одноразовый токен с зашитым конфигом
+  const now = Date.now();
+  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + VOICE_RULES;
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
+    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({
+      uses: 1,
+      expireTime: new Date(now + CALL_MINUTES * 60_000).toISOString(),
+      newSessionExpireTime: new Date(now + 60_000).toISOString(),
+      bidiGenerateContentSetup: {
+        model: `models/${VOICE_MODEL}`,
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            languageCode: "ru-RU",
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
+          },
+        },
+        systemInstruction: { parts: [{ text: system }] },
+        realtimeInputConfig: { activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
+        inputAudioTranscription: { languageCodes: ["ru-RU"] },
+        outputAudioTranscription: {},
+      },
+    }),
+  }).catch((e) => {
+    console.error("voice token network error", String(e).slice(0, 200));
+    return null;
+  });
+  if (!res || !res.ok) {
+    if (res) console.error("voice token error", res.status, (await res.text()).slice(0, 300));
+    await admin.rpc("refund_usage", { p_user: userId });
+    return json({ error: "ai", reply: "Не могу дозвониться до мозгов, брат. Попробуй через минутку." }, 502);
+  }
+  const tok = await res.json();
+  if (!tok?.name) {
+    await admin.rpc("refund_usage", { p_user: userId });
+    return json({ error: "ai", reply: "Не могу дозвониться до мозгов, брат. Попробуй через минутку." }, 502);
+  }
+
+  const { data: call } = await admin.from("voice_calls").insert({ user_id: userId, conversation_id: convRef }).select("id").single();
+
+  return json({
+    token: tok.name, // одноразовый, живёт минуты; ключ Gemini остаётся на сервере
+    model: VOICE_MODEL,
+    call_id: call?.id,
+    conversation_id: convRef,
+    expires_at: new Date(now + CALL_MINUTES * 60_000).toISOString(),
+    left: profile.is_premium ? null : Math.max(0, dailyLimit - used),
+  });
+});
+
+// deno-lint-ignore no-explicit-any
+async function save(userId: string, body: any, convId: string | null) {
+  const callId = typeof body.call_id === "string" && UUID_RE.test(body.call_id) ? body.call_id : null;
+  if (!callId) return json({ error: "call" }, 400);
+  // Сохранить можно только свой звонок, один раз и не позже чем через сутки
+  const { data: call } = await admin.from("voice_calls").update({ saved_at: new Date().toISOString() })
+    .eq("id", callId).eq("user_id", userId).is("saved_at", null)
+    .gt("created_at", new Date(Date.now() - 24 * 3600_000).toISOString())
+    .select("id, conversation_id").maybeSingle();
+  if (!call) return json({ error: "call", reply: "Этот звонок уже сохранён или устарел." }, 409);
+
+  const turns = (Array.isArray(body.turns) ? body.turns : [])
+    // deno-lint-ignore no-explicit-any
+    .filter((t: any) => (t?.role === "user" || t?.role === "assistant") && typeof t?.text === "string" && t.text.trim())
+    .slice(0, MAX_TURNS)
+    // deno-lint-ignore no-explicit-any
+    .map((t: any) => ({ role: t.role, content: t.text.trim().slice(0, MAX_TURN_CHARS) }));
+  if (!turns.length) return json({ saved: 0, conversation_id: call.conversation_id });
+
+  // Диалог: из звонка, иначе переданный (свой), иначе новый
+  let conv: string | null = call.conversation_id;
+  if (!conv && convId) {
+    const { data } = await admin.from("conversations").select("id").eq("id", convId).eq("user_id", userId).maybeSingle();
+    conv = data?.id ?? null;
+  }
+  if (!conv) {
+    const { data, error } = await admin.from("conversations").insert({ user_id: userId, title: "Голосовой звонок" }).select("id").single();
+    if (error || !data) return json({ error: "conversation" }, 500);
+    conv = data.id;
+  }
+  const base = Date.now() - turns.length; // сохраняем порядок реплик
+  const { error } = await admin.from("messages").insert(
+    // deno-lint-ignore no-explicit-any
+    turns.map((t: any, i: number) => ({
+      user_id: userId,
+      conversation_id: conv,
+      role: t.role,
+      content: t.content,
+      created_at: new Date(base + i).toISOString(),
+    })),
+  );
+  if (error) {
+    console.error("voice save error", error.message);
+    return json({ error: "save" }, 500);
+  }
+  await admin.from("conversations").update({ updated_at: new Date().toISOString() }).eq("id", conv);
+  return json({ saved: turns.length, conversation_id: conv });
+}

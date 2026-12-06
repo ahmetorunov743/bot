@@ -1,0 +1,4 @@
+-- Применено в проекте как миграции koresh_limits и koresh_reports_cleanup.
+-- global_usage (предохранитель кошелька), minute_usage (антифлуд),
+-- bump_all()/refund_usage() — только для сервера; жалобы только на свои сообщения;
+-- pg_cron 'koresh-cleanup' каждую ночь чистит сообщения старше 90 дней и старые счётчики.

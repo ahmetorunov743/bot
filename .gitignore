@@ -1,0 +1,9 @@
+*.apk
+*.aab
+.env
+.env.*
+**/build/
+**/.dart_tool/
+**/.idea/
+*.iml
+**/local.properties
