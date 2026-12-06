@@ -1,8 +1,9 @@
-name: Deploy web to GitHub Pages
+name: Build web into repo root (GitHub Pages serves main /)
 
 on:
   push:
     branches: [main]
+    paths: ["app/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,14 +28,14 @@ jobs:
         run: |
           flutter pub get
           flutter build web --release --base-href /bot/ --no-web-resources-cdn
-          touch build/web/.nojekyll
-          cp build/web/index.html build/web/404.html
-      - name: Publish to gh-pages branch
-        working-directory: app/build/web
+      - name: Copy build to repo root and commit
         run: |
-          git init -q -b gh-pages
+          cp -r app/build/web/. .
+          cp index.html 404.html
+          touch .nojekyll
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "Deploy ${GITHUB_SHA}"
-          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          git add -A -- . ':!app'
+          git diff --cached --quiet && exit 0
+          git commit -m "Deploy web build ${GITHUB_SHA::7} [skip ci]"
+          git push
