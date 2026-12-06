@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -340,11 +341,12 @@ class _ChatScreenState extends State<ChatScreen> {
               style: TextStyle(fontSize: 12, color: _typing ? kAccent : Colors.white54)),
         ]),
         actions: [
-          IconButton(
-            tooltip: 'Позвонить корешу',
-            icon: const Icon(Icons.call),
-            onPressed: _typing ? null : _call,
-          ),
+          if (!kIsWeb) // голос в браузере — следующим этапом (нужен Web Audio)
+            IconButton(
+              tooltip: 'Позвонить корешу',
+              icon: const Icon(Icons.call),
+              onPressed: _typing ? null : _call,
+            ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             onPressed: () async {

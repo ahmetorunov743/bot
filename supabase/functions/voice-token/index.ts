@@ -33,7 +33,33 @@ const VOICE_RULES = `
 - Если тебя перебили — не обижайся, слушай и отвечай на новое.
 - Начни звонок сам: коротко поздоровайся по-пацански.`;
 
-Deno.serve(async (req) => {
+// CORS: только наш сайт на GitHub Pages (+ доп. из env ALLOWED_ORIGINS через запятую).
+// APK не шлёт Origin, ему CORS не нужен.
+const ALLOWED_ORIGINS = new Set(
+  ["https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
+    .map((s) => s.trim()).filter(Boolean),
+);
+function withCors(handler: (req: Request) => Promise<Response>) {
+  return async (req: Request): Promise<Response> => {
+    const origin = req.headers.get("Origin");
+    const cors: Record<string, string> = {};
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      cors["Access-Control-Allow-Origin"] = origin;
+      cors["Access-Control-Allow-Headers"] = "authorization, x-client-info, apikey, content-type";
+      cors["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+      cors["Access-Control-Max-Age"] = "86400";
+      cors["Vary"] = "Origin";
+    }
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: origin && cors["Access-Control-Allow-Origin"] ? 204 : 403, headers: cors });
+    }
+    const res = await handler(req);
+    for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    return res;
+  };
+}
+
+Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
   if (!GEMINI_KEY) {
     console.error("voice: GEMINI_API_KEY is not set");
@@ -140,7 +166,7 @@ Deno.serve(async (req) => {
     expires_at: new Date(now + CALL_MINUTES * 60_000).toISOString(),
     left: profile.is_premium ? null : Math.max(0, dailyLimit - used),
   });
-});
+}));
 
 // deno-lint-ignore no-explicit-any
 async function save(userId: string, body: any, convId: string | null) {

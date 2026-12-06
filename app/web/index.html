@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Кореш с района — AI-бро, который всегда на связи.">
+  <meta name="theme-color" content="#0B0B0D">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Кореш">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <title>Кореш с района</title>
+  <style>
+    :root { --bg:#0B0B0D; --accent:#FFB300; --accent2:#FF5A36; --ink:#FAF8F2; }
+    html, body { margin:0; height:100%; background:var(--bg); overflow:hidden; }
+    #loader {
+      position:fixed; inset:0; z-index:9999; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; gap:28px;
+      background:
+        radial-gradient(60vmax 60vmax at 50% 38%, rgba(255,179,0,.10), transparent 60%),
+        radial-gradient(40vmax 40vmax at 80% 90%, rgba(255,90,54,.08), transparent 60%),
+        var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color:var(--ink); transition: opacity .6s ease, transform .6s ease;
+    }
+    #loader.out { opacity:0; transform:scale(1.04); pointer-events:none; }
+    .orb { position:relative; width:132px; height:132px; }
+    .orb .ring {
+      position:absolute; inset:0; border-radius:50%;
+      background: conic-gradient(from 0deg, transparent 0 40%, var(--accent) 70%, var(--accent2) 100%);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+              mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      animation: spin 1.4s linear infinite; filter: drop-shadow(0 0 10px rgba(255,179,0,.55));
+    }
+    .orb .ring.r2 { inset:14px; animation-duration:2.2s; animation-direction:reverse; opacity:.55; }
+    .orb .core {
+      position:absolute; inset:34px; border-radius:50%;
+      background: radial-gradient(circle at 35% 30%, #FFD36B, var(--accent) 45%, #B36B00 100%);
+      box-shadow: 0 0 40px rgba(255,179,0,.55), inset 0 -6px 14px rgba(0,0,0,.35);
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+    .title { font-size:30px; font-weight:800; letter-spacing:.18em; text-transform:uppercase;
+      background: linear-gradient(90deg, #8a8a8a 0%, var(--ink) 40%, var(--accent) 50%, var(--ink) 60%, #8a8a8a 100%);
+      background-size:250% 100%; -webkit-background-clip:text; background-clip:text; color:transparent;
+      animation: shine 2.6s linear infinite; }
+    .sub { margin-top:-18px; font-size:13px; letter-spacing:.3em; color:rgba(250,248,242,.45); text-transform:uppercase; }
+    .bar { width:180px; height:2px; border-radius:2px; background:rgba(255,255,255,.08); overflow:hidden; }
+    .bar i { display:block; height:100%; width:40%; border-radius:2px;
+      background: linear-gradient(90deg, transparent, var(--accent), var(--accent2));
+      animation: slide 1.3s cubic-bezier(.6,0,.4,1) infinite; }
+    .brand { position:absolute; bottom:calc(28px + env(safe-area-inset-bottom)); display:flex; align-items:center; gap:10px;
+      font-size:11px; letter-spacing:.28em; color:rgba(250,248,242,.55); opacity:0; animation: fadein .8s .4s forwards; }
+    .brand b { color:var(--ink); font-weight:800; }
+    .brand svg rect.t { animation: tile 1.6s ease-in-out infinite; transform-origin:center; transform-box:fill-box; }
+    .brand svg rect.t:nth-of-type(3){animation-delay:.15s} .brand svg rect.t:nth-of-type(4){animation-delay:.3s} .brand svg rect.t:nth-of-type(5){animation-delay:.45s}
+    @keyframes spin { to { transform:rotate(360deg); } }
+    @keyframes breathe { 50% { transform:scale(.88); box-shadow:0 0 70px rgba(255,179,0,.75), inset 0 -6px 14px rgba(0,0,0,.35);} }
+    @keyframes shine { to { background-position:-250% 0; } }
+    @keyframes slide { 0%{transform:translateX(-110%)} 100%{transform:translateX(280%)} }
+    @keyframes fadein { to { opacity:1; } }
+    @keyframes tile { 50% { transform:scale(.7); } }
+    @media (prefers-reduced-motion: reduce) { * { animation-duration: 0s !important; animation-iteration-count:1 !important; } }
+  </style>
+</head>
+<body>
+  <div id="loader" role="status" aria-label="Загрузка">
+    <div class="orb"><div class="ring"></div><div class="ring r2"></div><div class="core"></div></div>
+    <div class="title">Кореш</div>
+    <div class="sub">с района</div>
+    <div class="bar"><i></i></div>
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true">
+        <rect width="64" height="64" rx="14" fill="#16223D"/>
+        <rect class="t" x="14" y="14" width="15" height="15" rx="3" fill="#FAF8F2"/>
+        <rect class="t" x="35" y="14" width="15" height="15" rx="3" fill="#FAF8F2"/>
+        <rect class="t" x="14" y="35" width="15" height="15" rx="3" fill="#FAF8F2"/>
+        <rect class="t" x="35" y="35" width="15" height="15" rx="3" fill="#FF5A36"/>
+      </svg>
+      <span><b>ORVENA</b> DIGITAL</span>
+    </div>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var l = document.getElementById('loader');
+      if (!l) return;
+      l.classList.add('out');
+      setTimeout(function () { l.remove(); }, 700);
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

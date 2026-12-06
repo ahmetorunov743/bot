@@ -180,7 +180,33 @@ async function makeTitle(userText: string, reply: string): Promise<string | null
   return t ? t.slice(0, 60) : null;
 }
 
-Deno.serve(async (req) => {
+// CORS: только наш сайт на GitHub Pages (+ доп. из env ALLOWED_ORIGINS через запятую).
+// APK не шлёт Origin, ему CORS не нужен.
+const ALLOWED_ORIGINS = new Set(
+  ["https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
+    .map((s) => s.trim()).filter(Boolean),
+);
+function withCors(handler: (req: Request) => Promise<Response>) {
+  return async (req: Request): Promise<Response> => {
+    const origin = req.headers.get("Origin");
+    const cors: Record<string, string> = {};
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      cors["Access-Control-Allow-Origin"] = origin;
+      cors["Access-Control-Allow-Headers"] = "authorization, x-client-info, apikey, content-type";
+      cors["Access-Control-Allow-Methods"] = "POST, OPTIONS";
+      cors["Access-Control-Max-Age"] = "86400";
+      cors["Vary"] = "Origin";
+    }
+    if (req.method === "OPTIONS") {
+      return new Response(null, { status: origin && cors["Access-Control-Allow-Origin"] ? 204 : 403, headers: cors });
+    }
+    const res = await handler(req);
+    for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    return res;
+  };
+}
+
+Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
   if (!hasBrain) {
     console.error("no AI key: set ANTHROPIC_API_KEY, GROQ_API_KEY or GEMINI_API_KEY");
@@ -336,4 +362,4 @@ Deno.serve(async (req) => {
     message_id: savedBot?.id,
     left: profile.is_premium ? null : Math.max(0, dailyLimit - used),
   });
-});
+}));

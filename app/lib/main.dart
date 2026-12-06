@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -53,7 +52,8 @@ class _StartGateState extends State<StartGate> {
 
   /// Честно говорим, что сломалось, а не всегда «нет интернета»
   String _explain(Object e) {
-    if (e is SocketException || e is TimeoutException) {
+    final es = e.toString();
+    if (e is TimeoutException || es.contains('SocketException') || es.contains('ClientException') || es.contains('Failed to fetch')) {
       return 'Нет связи с сервером 😕\nПроверь интернет или VPN и жми «Ещё раз».';
     }
     if (e is AuthException) {
