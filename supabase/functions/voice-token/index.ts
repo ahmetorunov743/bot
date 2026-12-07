@@ -69,6 +69,8 @@ Deno.serve(withCors(async (req) => {
   const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
   const { data: auth, error: authErr } = await admin.auth.getUser(token);
   if (authErr || !auth.user) return json({ error: "unauthorized" }, 401);
+  if (auth.user.is_anonymous) return json({ error: "need_account", reply: "Обнови приложение и зайди в аккаунт." }, 401);
+  if (Number(req.headers.get("content-length") ?? 0) > 200_000) return json({ error: "too_big" }, 413);
   const userId = auth.user.id;
 
   // deno-lint-ignore no-explicit-any

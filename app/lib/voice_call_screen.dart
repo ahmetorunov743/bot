@@ -355,7 +355,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
         if (!didPop) _hangUp();
       },
       child: Scaffold(
-        backgroundColor: kBg,
+        backgroundColor: const Color(0xFF0B0B0D),
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),

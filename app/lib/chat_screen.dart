@@ -1,12 +1,20 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'files.dart';
 import 'main.dart';
+import 'plugins_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'url_clean.dart';
+import 'visuals.dart';
 import 'voice_call_screen.dart';
 
 class Conv {
@@ -22,7 +30,19 @@ class ChatMsg {
   final String role; // user | assistant
   final String content;
   final bool system; // служебное (лимит, ошибка) — не из базы
+  late final List<Segment> segments = role == 'assistant' ? parseSegments(content) : [TextSeg(content)];
 }
+
+const _hello = [
+  'Чё нового?',
+  'О чём поговорим?',
+  'Как сам, брат?',
+  'Рассказывай, чё как',
+  'Чем помочь?',
+  'Есть движ?',
+  'Чё по планам?',
+  'Погнали, я на связи',
+];
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key});
@@ -34,18 +54,45 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _scaffold = GlobalKey<ScaffoldState>();
   final List<ChatMsg> _msgs = [];
   final List<Conv> _convs = [];
+  final _tts = FlutterTts();
+  final _stt = SpeechToText();
   String? _convId; // null = новый чат, создастся на сервере с первым сообщением
   bool _loading = true;
   bool _typing = false;
+  bool _listening = false;
+  bool _sttReady = false;
   int? _left;
+  String? _speakingKey; // что сейчас озвучивается
+  String _name = '';
+  String _hi = _hello[math.Random().nextInt(_hello.length)];
   static const _prefKey = 'open_conversation_id';
 
   @override
   void initState() {
     super.initState();
+    _input.addListener(() => setState(() {}));
+    _initTts();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _tts.stop();
+    _stt.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initTts() async {
+    try {
+      await _tts.setLanguage('ru-RU');
+      await _tts.setSpeechRate(kIsWeb ? 1.0 : 0.5);
+      _tts.setCompletionHandler(() => mounted ? setState(() => _speakingKey = null) : null);
+      _tts.setCancelHandler(() => mounted ? setState(() => _speakingKey = null) : null);
+      _tts.setErrorHandler((_) => mounted ? setState(() => _speakingKey = null) : null);
+    } catch (_) {}
   }
 
   Future<void> _init() async {
@@ -53,13 +100,41 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       saved = (await SharedPreferences.getInstance()).getString(_prefKey);
     } catch (_) {}
+    _loadName();
+    _finishGithub();
     await _loadConvs();
     if (saved != null && _convs.any((c) => c.id == saved)) {
       _convId = saved;
     } else {
-      _convId = _convs.isNotEmpty ? _convs.first.id : null;
+      _convId = null; // по умолчанию — чистый экран, Кореш ждёт первого слова
     }
     await _loadHistory();
+  }
+
+  /// Вернулись на сайт после входа в GitHub: ?code=…&state=… → сервер проверит, что state выписан нам
+  Future<void> _finishGithub() async {
+    if (!kIsWeb) return;
+    final q = Uri.base.queryParameters;
+    final code = q['code'], state = q['state'];
+    if (code == null || state == null) return;
+    cleanBrowserUrl();
+    try {
+      final res = await supa.functions.invoke('github', body: {'action': 'finish', 'code': code, 'state': state});
+      final login = (res.data as Map)['login'];
+      _snack('GitHub подключён${login != null ? ' как @$login' : ''} ✅');
+    } on FunctionException catch (e) {
+      final d = e.details;
+      _snack(d is Map && d['reply'] is String ? d['reply'] as String : 'GitHub не подключился');
+    } catch (_) {
+      _snack('GitHub не подключился');
+    }
+  }
+
+  Future<void> _loadName() async {
+    try {
+      final p = await supa.from('profiles').select('name').eq('id', supa.auth.currentUser!.id).maybeSingle();
+      if (mounted) setState(() => _name = (p?['name'] as String?) ?? '');
+    } catch (_) {}
   }
 
   Future<void> _remember() async {
@@ -87,14 +162,16 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final c in _convs) {
       if (c.id == _convId) return c.title;
     }
-    return 'Новый чат';
+    return 'Кореш';
   }
 
   Future<void> _open(String? id) async {
+    _stopSpeaking();
     setState(() {
       _convId = id;
       _loading = true;
       _left = null;
+      _hi = _hello[math.Random().nextInt(_hello.length)];
     });
     _remember();
     await _loadHistory();
@@ -103,7 +180,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _loadHistory() async {
     _msgs.clear();
     if (_convId == null) {
-      _msgs.add(ChatMsg(role: 'assistant', content: 'Здарова, братан! 🤙 Как сам? Рассказывай, чё нового.', system: true));
       if (mounted) setState(() => _loading = false);
       return;
     }
@@ -117,9 +193,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _msgs
         ..clear()
         ..addAll(rows.reversed.map((r) => ChatMsg(id: r['id'] as int, role: r['role'] as String, content: r['content'] as String)));
-      if (_msgs.isEmpty) {
-        _msgs.add(ChatMsg(role: 'assistant', content: 'Здарова, братан! 🤙 Как сам? Рассказывай, чё нового.', system: true));
-      }
     } catch (_) {
       _msgs.add(ChatMsg(role: 'assistant', content: 'Не смог загрузить переписку, но базарить можем.', system: true));
     }
@@ -130,14 +203,13 @@ class _ChatScreenState extends State<ChatScreen> {
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent + 200,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        _scroll.animateTo(_scroll.position.maxScrollExtent + 200, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
     });
   }
 
-  Future<void> _send() async {
-    final text = _input.text.trim();
+  Future<void> _send([String? override]) async {
+    final text = (override ?? _input.text).trim();
     if (text.isEmpty || _typing) return;
     _input.clear();
     final mine = ChatMsg(role: 'user', content: text);
@@ -148,9 +220,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _toBottom();
 
     try {
-      final res = await supa.functions
-          .invoke('chat', body: {'message': text, 'conversation_id': _convId})
-          .timeout(const Duration(seconds: 90));
+      final res = await supa.functions.invoke('chat', body: {'message': text, 'conversation_id': _convId}).timeout(const Duration(seconds: 120));
       final data = res.data as Map<String, dynamic>;
       mine.id = data['user_message_id'] as int?;
       final newId = data['conversation_id'] as String?;
@@ -158,19 +228,17 @@ class _ChatScreenState extends State<ChatScreen> {
       if (newId != null) _convId = newId;
       _remember();
       _loadConvs();
-      // Название чата придумывается в фоне — подтянем его чуть позже
-      if (wasNew) Future.delayed(const Duration(seconds: 6), _loadConvs);
+      if (wasNew) Future.delayed(const Duration(seconds: 6), _loadConvs); // название придумывается в фоне
       setState(() {
         _msgs.add(ChatMsg(id: data['message_id'] as int?, role: 'assistant', content: data['reply'] as String));
         _left = data['left'] as int?;
       });
     } on FunctionException catch (e) {
       final details = e.details;
-      final reply = details is Map && details['reply'] is String
-          ? details['reply'] as String
-          : 'Бля, что-то сломалось. Попробуй ещё раз.';
+      final reply = details is Map && details['reply'] is String ? details['reply'] as String : 'Бля, что-то сломалось. Попробуй ещё раз.';
       setState(() => _msgs.add(ChatMsg(role: 'assistant', content: reply, system: true)));
       if (e.status == 429) setState(() => _left = 0);
+      if (e.status == 401) supa.auth.signOut();
     } catch (_) {
       setState(() => _msgs.add(ChatMsg(role: 'assistant', content: 'Нет связи, брат. Проверь интернет.', system: true)));
     } finally {
@@ -179,6 +247,73 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  // ---------- Озвучка ----------
+  Future<void> _speak(String key, String text) async {
+    if (_speakingKey == key) return _stopSpeaking();
+    await _tts.stop();
+    final t = text.trim();
+    if (t.isEmpty) return;
+    setState(() => _speakingKey = key);
+    try {
+      await _tts.speak(t.length > 4000 ? t.substring(0, 4000) : t);
+    } catch (_) {
+      setState(() => _speakingKey = null);
+      _snack('Озвучка недоступна на этом устройстве');
+    }
+  }
+
+  void _stopSpeaking() {
+    _tts.stop();
+    if (mounted) setState(() => _speakingKey = null);
+  }
+
+  // ---------- Голосовой ввод ----------
+  Future<void> _toggleMic() async {
+    if (_listening) {
+      await _stt.stop();
+      setState(() => _listening = false);
+      return;
+    }
+    _stopSpeaking();
+    if (!_sttReady) {
+      try {
+        _sttReady = await _stt.initialize(
+          onStatus: (s) {
+            if ((s == 'done' || s == 'notListening') && mounted) setState(() => _listening = false);
+          },
+          onError: (_) => mounted ? setState(() => _listening = false) : null,
+        );
+      } catch (_) {
+        _sttReady = false;
+      }
+      if (!_sttReady) {
+        _snack(kIsWeb ? 'Браузер не умеет распознавать голос. Попробуй Chrome.' : 'Нет доступа к микрофону или распознаванию речи');
+        return;
+      }
+    }
+    setState(() => _listening = true);
+    await _stt.listen(
+      listenOptions: SpeechListenOptions(
+        localeId: 'ru_RU',
+        partialResults: true,
+        cancelOnError: true,
+        autoPunctuation: true,
+        listenMode: ListenMode.dictation,
+        listenFor: const Duration(seconds: 60),
+        pauseFor: const Duration(seconds: 3),
+      ),
+      onResult: (r) {
+        _input.text = r.recognizedWords;
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+        if (r.finalResult) {
+          setState(() => _listening = false);
+          if (r.recognizedWords.trim().isNotEmpty) _send();
+        }
+      },
+    );
+  }
+
+  // ---------- Прочее ----------
   Future<void> _call() async {
     final id = await Navigator.of(context).push<String?>(
       MaterialPageRoute(builder: (_) => VoiceCallScreen(conversationId: _convId), fullscreenDialog: true),
@@ -191,58 +326,40 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Widget _drawer() {
-    return Drawer(
-      backgroundColor: kSurface,
-      child: SafeArea(
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: kAccent, foregroundColor: Colors.black),
-                onPressed: () {
-                  Navigator.pop(context);
-                  _open(null);
-                },
-                icon: const Icon(Icons.add),
-                label: const Text('Новый чат'),
-              ),
+  Future<void> _openSettings() async {
+    _scaffold.currentState?.closeDrawer();
+    final cleared = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    if (!mounted) return;
+    _loadName();
+    if (cleared == true) {
+      await _loadConvs();
+      _open(null);
+    }
+  }
+
+  void _soon(String what) => _snack('$what — скоро будет 🔜');
+
+  void _attach() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final (icon, label) in [
+            (Icons.photo_outlined, 'Фото'),
+            (Icons.videocam_outlined, 'Видео'),
+            (Icons.insert_drive_file_outlined, 'Файл'),
+          ])
+            ListTile(
+              leading: Icon(icon),
+              title: Text(label),
+              trailing: Text('скоро', style: TextStyle(color: KColors.of(ctx).muted)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _soon('Отправка: $label');
+              },
             ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Align(alignment: Alignment.centerLeft, child: Text('Твои чаты', style: TextStyle(color: Colors.white54))),
-          ),
-          Expanded(
-            child: _convs.isEmpty
-                ? const Center(child: Text('Пока пусто', style: TextStyle(color: Colors.white38)))
-                : ListView.builder(
-                    itemCount: _convs.length,
-                    itemBuilder: (_, i) {
-                      final c = _convs[i];
-                      return ListTile(
-                        selected: c.id == _convId,
-                        selectedTileColor: Colors.white10,
-                        selectedColor: kAccent,
-                        title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onTap: () {
-                          Navigator.pop(context);
-                          if (c.id != _convId) _open(c.id);
-                        },
-                        trailing: PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert, size: 20),
-                          onSelected: (a) => a == 'rename' ? _rename(c) : _delete(c),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'rename', child: Text('Переименовать')),
-                            PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Colors.redAccent))),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
+          const SizedBox(height: 8),
         ]),
       ),
     );
@@ -278,10 +395,7 @@ class _ChatScreenState extends State<ChatScreen> {
         content: Text('«${c.title}» и вся переписка в нём удалятся навсегда.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить', style: TextStyle(color: Colors.redAccent)),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Удалить', style: TextStyle(color: Colors.redAccent))),
         ],
       ),
     );
@@ -299,161 +413,520 @@ class _ChatScreenState extends State<ChatScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
   }
 
-  Future<void> _onLongPress(ChatMsg m) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      backgroundColor: kSurface,
-      builder: (_) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.copy), title: const Text('Скопировать'), onTap: () => Navigator.pop(context, 'copy')),
-          if (m.role == 'assistant' && m.id != null)
-            ListTile(
-              leading: const Icon(Icons.flag_outlined, color: Colors.redAccent),
-              title: const Text('Пожаловаться на ответ'),
-              onTap: () => Navigator.pop(context, 'report'),
-            ),
-        ]),
-      ),
-    );
-    if (!mounted) return;
-    if (action == 'copy') {
-      await Clipboard.setData(ClipboardData(text: m.content));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Скопировал')));
-    } else if (action == 'report') {
-      try {
-        await supa.from('reports').insert({'user_id': supa.auth.currentUser!.id, 'message_id': m.id, 'reason': 'user_report'});
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Жалоба отправлена, разберёмся')));
-      } catch (_) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не отправилось, попробуй позже')));
-      }
+  Future<void> _copy(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    _snack('Скопировал');
+  }
+
+  Future<void> _report(ChatMsg m) async {
+    try {
+      await supa.from('reports').insert({'user_id': supa.auth.currentUser!.id, 'message_id': m.id, 'reason': 'user_report'});
+      _snack('Жалоба отправлена, разберёмся');
+    } catch (_) {
+      _snack('Не отправилось, попробуй позже');
     }
   }
 
+  Future<void> _download(FileSeg f) async {
+    try {
+      final path = await saveGeneratedFile(f);
+      _snack(kIsWeb ? 'Скачал ${f.name}' : 'Сохранил: $path');
+    } catch (_) {
+      _snack('Не получилось сохранить файл');
+    }
+  }
+
+  // ---------- UI ----------
+  Widget _drawer() {
+    final k = KColors.of(context);
+    final email = supa.auth.currentUser?.email ?? '';
+    Widget item(IconData icon, String label, VoidCallback onTap, {String? badge}) => ListTile(
+          leading: Icon(icon),
+          title: Text(label, style: const TextStyle(fontSize: 16)),
+          trailing: badge == null
+              ? null
+              : Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: k.muted.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                  child: Text(badge, style: TextStyle(fontSize: 11, color: k.muted)),
+                ),
+          onTap: onTap,
+        );
+    return Drawer(
+      width: math.min(320, MediaQuery.of(context).size.width * 0.85),
+      child: SafeArea(
+        child: Column(children: [
+          const SizedBox(height: 8),
+          item(Icons.edit_square, 'Новый чат', () {
+            _scaffold.currentState?.closeDrawer();
+            _open(null);
+          }),
+          item(Icons.extension_outlined, 'Плагины', () {
+            _scaffold.currentState?.closeDrawer();
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
+          }),
+          item(Icons.folder_outlined, 'Проекты', () => _soon('Проекты'), badge: 'скоро'),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Align(alignment: Alignment.centerLeft, child: Text('Чаты', style: TextStyle(color: k.muted, fontSize: 13))),
+          ),
+          Expanded(
+            child: _convs.isEmpty
+                ? Center(child: Text('Пока пусто', style: TextStyle(color: k.muted)))
+                : ListView.builder(
+                    itemCount: _convs.length,
+                    itemBuilder: (_, i) {
+                      final c = _convs[i];
+                      final sel = c.id == _convId;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: ListTile(
+                          dense: true,
+                          selected: sel,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          selectedTileColor: kAccent.withValues(alpha: 0.15),
+                          selectedColor: Theme.of(context).colorScheme.onSurface,
+                          title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15)),
+                          onTap: () {
+                            _scaffold.currentState?.closeDrawer();
+                            if (!sel) _open(c.id);
+                          },
+                          trailing: PopupMenuButton<String>(
+                            icon: Icon(Icons.more_horiz, size: 20, color: k.muted),
+                            onSelected: (a) => a == 'rename' ? _rename(c) : _delete(c),
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'rename', child: Text('Переименовать')),
+                              PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Colors.redAccent))),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          const Divider(),
+          ListTile(
+            onTap: _openSettings,
+            leading: CircleAvatar(
+              backgroundColor: kAccent,
+              foregroundColor: Colors.black,
+              child: Text(_name.isEmpty ? '🤙' : _name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            title: Text(_name.isEmpty ? 'Профиль' : _name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: k.muted, fontSize: 12)),
+            trailing: Icon(Icons.chevron_right, color: k.muted),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _empty() {
+    final k = KColors.of(context);
+    return Stack(children: [
+      const Positioned.fill(child: Aurora()),
+      Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const KoreshOrb(size: 110),
+          const SizedBox(height: 26),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 400),
+            child: Text(_hi, key: ValueKey(_hi), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(height: 8),
+          Text(_name.isEmpty ? 'Пиши или жми микрофон' : '$_name, пиши или жми микрофон', style: TextStyle(color: k.muted)),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _composer() {
+    final k = KColors.of(context);
+    final hasText = _input.text.trim().isNotEmpty;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: 'Прикрепить'),
+          const SizedBox(width: 6),
+          Expanded(
+            child: TextField(
+              controller: _input,
+              minLines: 1,
+              maxLines: 6,
+              maxLength: 4000,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                hintText: _listening ? 'Слушаю…' : 'Сообщение',
+                counterText: '',
+                fillColor: k.card,
+              ),
+              onSubmitted: (_) => _send(),
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (hasText && !_listening)
+            _roundBtn(Icons.arrow_upward_rounded, _typing ? null : _send, tooltip: 'Отправить')
+          else
+            _MicButton(listening: _listening, onTap: _typing ? null : _toggleMic),
+        ]),
+      ),
+    );
+  }
+
+  Widget _roundBtn(IconData icon, VoidCallback? onTap, {Color bg = kAccent, Color fg = Colors.black, String? tooltip}) => Tooltip(
+        message: tooltip ?? '',
+        child: Material(
+          color: onTap == null ? bg.withValues(alpha: 0.4) : bg,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(width: 44, height: 44, child: Icon(icon, color: fg)),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final k = KColors.of(context);
     return Scaffold(
+      key: _scaffold,
       drawer: _drawer(),
+      onDrawerChanged: (open) {
+        if (open) _loadConvs();
+      },
       appBar: AppBar(
-        titleSpacing: 0,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17)),
-          Text(_typing ? 'печатает…' : 'Кореш на связи',
-              style: TextStyle(fontSize: 12, color: _typing ? kAccent : Colors.white54)),
+        leading: IconButton(icon: const Icon(Icons.menu_rounded), tooltip: 'Меню', onPressed: () => _scaffold.currentState?.openDrawer()),
+        title: Column(children: [
+          Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
+          if (_typing) const Text('печатает…', style: TextStyle(fontSize: 12, color: kOrange)),
         ]),
         actions: [
-          if (!kIsWeb) // голос в браузере — следующим этапом (нужен Web Audio)
-            IconButton(
-              tooltip: 'Позвонить корешу',
-              icon: const Icon(Icons.call),
-              onPressed: _typing ? null : _call,
-            ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () async {
-              final cleared = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              if (cleared == true) {
-                await _loadConvs();
-                _open(null);
-              }
-            },
-          ),
+          if (!kIsWeb) IconButton(tooltip: 'Позвонить корешу', icon: const Icon(Icons.phone_outlined), onPressed: _typing ? null : _call),
+          IconButton(tooltip: 'Настройки', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
       ),
       body: Column(children: [
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : ListView.builder(
-                  controller: _scroll,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-                  itemCount: _msgs.length + (_typing ? 1 : 0),
-                  itemBuilder: (_, i) {
-                    if (i == _msgs.length) return const _TypingBubble();
-                    final m = _msgs[i];
-                    return _Bubble(msg: m, onLongPress: () => _onLongPress(m));
-                  },
-                ),
+              : (_msgs.isEmpty && !_typing)
+                  ? _empty()
+                  : ListView.builder(
+                      controller: _scroll,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+                      itemCount: _msgs.length + (_typing ? 1 : 0),
+                      itemBuilder: (_, i) {
+                        if (i == _msgs.length) return const _TypingBubble();
+                        final m = _msgs[i];
+                        return m.role == 'user'
+                            ? _UserBubble(msg: m, onCopy: () => _copy(m.content))
+                            : _BotMessage(
+                                msg: m,
+                                index: i,
+                                speakingKey: _speakingKey,
+                                onSpeak: _speak,
+                                onCopy: _copy,
+                                onReport: m.id == null ? null : () => _report(m),
+                                onDownload: _download,
+                              );
+                      },
+                    ),
         ),
         if (_left != null && _left! <= 5)
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(_left == 0 ? 'Лимит на сегодня всё' : 'Осталось сообщений сегодня: $_left',
-                style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Text(_left == 0 ? 'Лимит на сегодня всё' : 'Осталось сообщений сегодня: $_left', style: TextStyle(color: k.muted, fontSize: 12)),
           ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: _input,
-                  minLines: 1,
-                  maxLines: 5,
-                  maxLength: 4000,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(hintText: 'Напиши корешу…', counterText: ''),
-                  onSubmitted: (_) => _send(),
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton.filled(
-                onPressed: _typing ? null : _send,
-                icon: const Icon(Icons.send_rounded),
-                style: IconButton.styleFrom(backgroundColor: kAccent, foregroundColor: Colors.black),
-              ),
-            ]),
-          ),
-        ),
+        _composer(),
       ]),
     );
   }
 }
 
-class _Bubble extends StatelessWidget {
-  const _Bubble({required this.msg, required this.onLongPress});
-  final ChatMsg msg;
-  final VoidCallback onLongPress;
+class _MicButton extends StatefulWidget {
+  const _MicButton({required this.listening, required this.onTap});
+  final bool listening;
+  final VoidCallback? onTap;
+
+  @override
+  State<_MicButton> createState() => _MicButtonState();
+}
+
+class _MicButtonState extends State<_MicButton> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final mine = msg.role == 'user';
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: onLongPress,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.8),
-          decoration: BoxDecoration(
-            color: mine ? kMyBubble : kBotBubble,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(mine ? 18 : 4),
-              bottomRight: Radius.circular(mine ? 4 : 18),
-            ),
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, child) => Container(
+        decoration: widget.listening
+            ? BoxDecoration(shape: BoxShape.circle, boxShadow: [BoxShadow(color: kOrange.withValues(alpha: 0.6), blurRadius: 8 + 14 * _c.value)])
+            : null,
+        child: child,
+      ),
+      child: Material(
+        color: widget.listening ? kOrange : kAccent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: widget.onTap,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Icon(widget.listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: widget.listening ? Colors.white : Colors.black),
           ),
-          child: SelectableText(msg.content, style: const TextStyle(fontSize: 16, height: 1.35)),
         ),
       ),
     );
   }
 }
 
-class _TypingBubble extends StatelessWidget {
-  const _TypingBubble();
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.msg, required this.onCopy});
+  final ChatMsg msg;
+  final VoidCallback onCopy;
 
   @override
   Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: GestureDetector(
+        onLongPress: onCopy,
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          constraints: BoxConstraints(maxWidth: math.min(560, MediaQuery.of(context).size.width * 0.8)),
+          decoration: BoxDecoration(color: k.myBubble, borderRadius: BorderRadius.circular(20)),
+          child: SelectableText(msg.content, style: TextStyle(fontSize: 16, height: 1.35, color: k.onMyBubble)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ответ Кореша: текст, блоки кода (копируются и озвучиваются отдельно), файлы для скачивания.
+class _BotMessage extends StatelessWidget {
+  const _BotMessage({
+    required this.msg,
+    required this.index,
+    required this.speakingKey,
+    required this.onSpeak,
+    required this.onCopy,
+    required this.onReport,
+    required this.onDownload,
+  });
+  final ChatMsg msg;
+  final int index;
+  final String? speakingKey;
+  final Future<void> Function(String key, String text) onSpeak;
+  final Future<void> Function(String text) onCopy;
+  final VoidCallback? onReport;
+  final Future<void> Function(FileSeg f) onDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    final key = 'm$index';
+    final speaking = speakingKey == key;
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(color: kBotBubble, borderRadius: BorderRadius.circular(18)),
-        child: const Text('Кореш печатает…', style: TextStyle(color: Colors.white54, fontStyle: FontStyle.italic)),
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        constraints: BoxConstraints(maxWidth: math.min(680, MediaQuery.of(context).size.width * 0.92)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (var i = 0; i < msg.segments.length; i++)
+            switch (msg.segments[i]) {
+              TextSeg(:final text) => Container(
+                  margin: const EdgeInsets.symmetric(vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(color: k.botBubble, borderRadius: BorderRadius.circular(20)),
+                  child: SelectableText(text, style: TextStyle(fontSize: 16, height: 1.4, color: msg.system ? k.muted : null)),
+                ),
+              final CodeSeg c => _CodeBlock(
+                  seg: c,
+                  speaking: speakingKey == '$key-c$i',
+                  onSpeak: () => onSpeak('$key-c$i', c.code),
+                  onCopy: () => onCopy(c.code),
+                ),
+              final FileSeg f => _FileCard(seg: f, onDownload: () => onDownload(f), onCopy: f.ext == 'pdf' ? null : () => onCopy(f.content)),
+            },
+          if (!msg.system)
+            Row(children: [
+              _Action(
+                icon: speaking ? Icons.stop_circle_outlined : Icons.volume_up_outlined,
+                tooltip: speaking ? 'Стоп' : 'Озвучить',
+                active: speaking,
+                onTap: () => onSpeak(key, speakableText(msg.content)),
+              ),
+              _Action(icon: Icons.copy_rounded, tooltip: 'Скопировать', onTap: () => onCopy(msg.content)),
+              if (onReport != null) _Action(icon: Icons.flag_outlined, tooltip: 'Пожаловаться', onTap: onReport!),
+            ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Action extends StatelessWidget {
+  const _Action({required this.icon, required this.tooltip, required this.onTap, this.active = false});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        visualDensity: VisualDensity.compact,
+        iconSize: 19,
+        tooltip: tooltip,
+        color: active ? kOrange : KColors.of(context).muted,
+        icon: Icon(icon),
+        onPressed: onTap,
+      );
+}
+
+class _CodeBlock extends StatelessWidget {
+  const _CodeBlock({required this.seg, required this.speaking, required this.onSpeak, required this.onCopy});
+  final CodeSeg seg;
+  final bool speaking;
+  final VoidCallback onSpeak;
+  final VoidCallback onCopy;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(color: const Color(0xFF16161A), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          padding: const EdgeInsets.only(left: 12),
+          decoration: const BoxDecoration(color: Color(0xFF232329), borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
+          child: Row(children: [
+            Text(seg.lang.isEmpty ? 'текст' : seg.lang, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            const Spacer(),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              tooltip: speaking ? 'Стоп' : 'Озвучить этот блок',
+              color: speaking ? kOrange : Colors.white60,
+              icon: Icon(speaking ? Icons.stop_circle_outlined : Icons.play_circle_outline),
+              onPressed: onSpeak,
+            ),
+            TextButton.icon(
+              onPressed: onCopy,
+              icon: const Icon(Icons.copy_rounded, size: 15, color: Colors.white70),
+              label: const Text('Копировать', style: TextStyle(color: Colors.white70, fontSize: 12)),
+            ),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.all(12),
+          child: SelectableText(seg.code, style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: Color(0xFFEDEDED), height: 1.4)),
+        ),
+      ]),
+    );
+  }
+}
+
+class _FileCard extends StatelessWidget {
+  const _FileCard({required this.seg, required this.onDownload, this.onCopy});
+  final FileSeg seg;
+  final VoidCallback onDownload;
+  final VoidCallback? onCopy;
+
+  static IconData _icon(String ext) => switch (ext) {
+        'pdf' => Icons.picture_as_pdf_outlined,
+        'html' || 'htm' || 'css' || 'js' || 'ts' || 'php' || 'py' || 'dart' => Icons.code,
+        'csv' || 'json' || 'xml' || 'sql' || 'yaml' || 'yml' => Icons.table_chart_outlined,
+        _ => Icons.description_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    final lines = '\n'.allMatches(seg.content).length + 1;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: kAccent.withValues(alpha: 0.35))),
+      child: Row(children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(gradient: const LinearGradient(colors: [kAccent, kOrange]), borderRadius: BorderRadius.circular(12)),
+          child: Icon(_icon(seg.ext), color: Colors.black),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(seg.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('${seg.ext.toUpperCase()} · $lines стр.', style: TextStyle(color: k.muted, fontSize: 12)),
+          ]),
+        ),
+        if (onCopy != null) IconButton(tooltip: 'Скопировать содержимое', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(44, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
+          onPressed: onDownload,
+          child: const Icon(Icons.download_rounded, size: 20),
+        ),
+      ]),
+    );
+  }
+}
+
+class _TypingBubble extends StatefulWidget {
+  const _TypingBubble();
+
+  @override
+  State<_TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<_TypingBubble> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(color: k.botBubble, borderRadius: BorderRadius.circular(20)),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, __) => Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < 3; i++)
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: kAccent.withValues(alpha: 0.35 + 0.65 * (0.5 + 0.5 * math.sin((_c.value * 2 * math.pi) - i * 0.9))),
+                ),
+              ),
+          ]),
+        ),
       ),
     );
   }

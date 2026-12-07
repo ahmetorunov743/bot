@@ -1,0 +1,138 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_saver/file_saver.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+/// Кусок ответа: обычный текст, блок кода (копируется отдельно) или файл.
+sealed class Segment {}
+
+class TextSeg extends Segment {
+  TextSeg(this.text);
+  final String text;
+}
+
+class CodeSeg extends Segment {
+  CodeSeg(this.lang, this.code);
+  final String lang;
+  final String code;
+}
+
+class FileSeg extends Segment {
+  FileSeg(this.name, this.content);
+  final String name;
+  final String content;
+  String get ext => name.contains('.') ? name.split('.').last.toLowerCase() : 'txt';
+}
+
+/// Расширения, которые разрешаем скачать. Исполняемое (exe, bat, apk, ps1…) — никогда.
+const allowedExt = {
+  'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'php', 'py', 'json', 'xml', 'csv', 'txt', 'md', 'sql',
+  'java', 'kt', 'dart', 'c', 'cpp', 'h', 'cs', 'go', 'rs', 'rb', 'swift', 'yaml', 'yml', 'svg', 'pdf', 'ini', 'env.example',
+};
+
+final _fence = RegExp(r'```([^\n`]*)\n([\s\S]*?)(?:```|$)');
+
+/// Режем ответ модели на куски. ```file:имя.ext — файл, ```lang — код для копирования.
+List<Segment> parseSegments(String s) {
+  final out = <Segment>[];
+  var pos = 0;
+  for (final m in _fence.allMatches(s)) {
+    if (m.start > pos) _addText(out, s.substring(pos, m.start));
+    final info = m.group(1)!.trim();
+    final body = m.group(2)!.replaceAll(RegExp(r'\n$'), '');
+    final fm = RegExp(r'^file[:\s]+(.+)$', caseSensitive: false).firstMatch(info);
+    final name = fm == null ? null : safeFileName(fm.group(1)!);
+    if (name != null) {
+      out.add(FileSeg(name, body));
+    } else {
+      out.add(CodeSeg(info, body));
+    }
+    pos = m.end;
+  }
+  if (pos < s.length) _addText(out, s.substring(pos));
+  return out;
+}
+
+void _addText(List<Segment> out, String t) {
+  final x = t.trim();
+  if (x.isNotEmpty) out.add(TextSeg(x));
+}
+
+/// Только имя файла: без путей, без странных символов, разрешённое расширение
+String? safeFileName(String raw) {
+  var n = raw.trim().split(RegExp(r'[\\/]')).last;
+  n = n.replaceAll(RegExp(r'[^\w.\-а-яА-ЯёЁ ]'), '_').replaceAll(RegExp(r'\s+'), '_');
+  n = n.replaceAll(RegExp(r'^\.+'), '');
+  if (n.isEmpty || n.length > 80) return null;
+  final ext = n.contains('.') ? n.split('.').last.toLowerCase() : '';
+  if (!allowedExt.contains(ext)) return null;
+  return n;
+}
+
+/// Текст для озвучки: без кода и файлов, без markdown-мусора и эмодзи
+String speakableText(String s) {
+  final b = StringBuffer();
+  for (final seg in parseSegments(s)) {
+    if (seg is TextSeg) b.writeln(seg.text);
+  }
+  return b
+      .toString()
+      .replaceAll(RegExp(r'`[^`]*`'), '')
+      .replaceAll(RegExp(r'[*_#>~|]'), '')
+      .replaceAll(RegExp(r'\[([^\]]*)\]\([^)]*\)'), r'$1')
+      .replaceAll(RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]', unicode: true), '')
+      .trim();
+}
+
+/// Сохраняет файл: в браузере — скачивание, на телефоне — в «Загрузки» приложения.
+Future<String> saveGeneratedFile(FileSeg f) async {
+  final base = f.name.substring(0, f.name.length - f.ext.length - 1);
+  if (f.ext == 'pdf') {
+    final bytes = await buildPdf(f.content);
+    return FileSaver.instance.saveFile(name: base, bytes: bytes, fileExtension: 'pdf', mimeType: MimeType.pdf);
+  }
+  // octet-stream: браузер скачивает, а не открывает (никакого исполнения HTML/JS на нашем домене)
+  return FileSaver.instance.saveFile(
+    name: base,
+    bytes: Uint8List.fromList(utf8.encode(f.content)),
+    fileExtension: f.ext,
+    mimeType: MimeType.custom,
+    customMimeType: 'application/octet-stream',
+  );
+}
+
+/// PDF из простого текста/markdown: # заголовки, - списки, обычные абзацы. Кириллица через Roboto.
+Future<Uint8List> buildPdf(String text) async {
+  final font = pw.Font.ttf(await rootBundle.load('assets/fonts/Roboto-Regular.ttf'));
+  final doc = pw.Document();
+  final blocks = <pw.Widget>[];
+  for (final raw in text.split('\n')) {
+    final line = raw.trimRight();
+    if (line.trim().isEmpty) {
+      blocks.add(pw.SizedBox(height: 6));
+    } else if (line.startsWith('# ')) {
+      blocks.add(pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 8, bottom: 6),
+          child: pw.Text(line.substring(2), style: pw.TextStyle(fontSize: 22, color: PdfColor.fromHex('#16223D')))));
+    } else if (line.startsWith('## ')) {
+      blocks.add(pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 6, bottom: 4), child: pw.Text(line.substring(3), style: const pw.TextStyle(fontSize: 17))));
+    } else if (line.startsWith('### ')) {
+      blocks.add(pw.Text(line.substring(4), style: const pw.TextStyle(fontSize: 14)));
+    } else if (RegExp(r'^\s*[-*•] ').hasMatch(line)) {
+      blocks.add(pw.Bullet(text: line.replaceFirst(RegExp(r'^\s*[-*•] '), '').replaceAll('**', ''), style: const pw.TextStyle(fontSize: 11.5)));
+    } else {
+      blocks.add(pw.Text(line.replaceAll('**', ''), style: const pw.TextStyle(fontSize: 11.5, lineSpacing: 2)));
+    }
+  }
+  doc.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.all(40),
+    theme: pw.ThemeData.withFont(base: font, bold: font),
+    build: (_) => blocks,
+  ));
+  return doc.save();
+}

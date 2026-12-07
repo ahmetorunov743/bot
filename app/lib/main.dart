@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'config.dart';
+import 'auth_screen.dart';
 import 'chat_screen.dart';
+import 'config.dart';
 import 'onboarding_screen.dart';
 import 'theme.dart';
+import 'visuals.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await loadThemeMode();
+  // Сессия сохраняется на устройстве (на вебе — в localStorage) и сама обновляется
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
   runApp(const KoreshApp());
 }
@@ -21,16 +25,21 @@ class KoreshApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Кореш с района',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      home: const StartGate(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeMode,
+      builder: (_, mode, __) => MaterialApp(
+        title: 'Кореш с района',
+        debugShowCheckedModeBanner: false,
+        themeMode: mode,
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
+        home: const StartGate(),
+      ),
     );
   }
 }
 
-/// Логинит анонимно и решает: знакомство или сразу чат.
+/// Нет аккаунта → вход. Есть аккаунт без имени → знакомство. Иначе → чат.
 class StartGate extends StatefulWidget {
   const StartGate({super.key});
 
@@ -39,37 +48,56 @@ class StartGate extends StatefulWidget {
 }
 
 class _StartGateState extends State<StartGate> {
-  late Future<bool> _ready = _init();
+  late final StreamSubscription<AuthState> _sub;
+  String? _uid;
+  Future<bool>? _profile;
 
-  Future<bool> _init() async {
-    if (supa.auth.currentSession == null) {
-      await supa.auth.signInAnonymously().timeout(const Duration(seconds: 20));
-    }
-    final uid = supa.auth.currentUser!.id;
-    final profile = await supa.from('profiles').select('name').eq('id', uid).maybeSingle();
-    return profile != null && (profile['name'] as String?)?.isNotEmpty == true;
+  @override
+  void initState() {
+    super.initState();
+    _apply(supa.auth.currentSession);
+    _sub = supa.auth.onAuthStateChange.listen((s) {
+      if (s.event == AuthChangeEvent.tokenRefreshed) return;
+      _apply(s.session);
+    });
   }
 
-  /// Честно говорим, что сломалось, а не всегда «нет интернета»
+  void _apply(Session? s) {
+    final user = s?.user;
+    // Анонимные сессии из старых версий больше не пускаем — нужен аккаунт
+    final uid = (user == null || user.isAnonymous) ? null : user.id;
+    if (uid == _uid && _profile != null) return;
+    setState(() {
+      _uid = uid;
+      _profile = uid == null ? null : _hasProfile(uid);
+    });
+  }
+
+  Future<bool> _hasProfile(String uid) async {
+    final p = await supa.from('profiles').select('name').eq('id', uid).maybeSingle().timeout(const Duration(seconds: 20));
+    return p != null && (p['name'] as String?)?.isNotEmpty == true;
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
   String _explain(Object e) {
     final es = e.toString();
     if (e is TimeoutException || es.contains('SocketException') || es.contains('ClientException') || es.contains('Failed to fetch')) {
       return 'Нет связи с сервером 😕\nПроверь интернет или VPN и жми «Ещё раз».';
     }
-    if (e is AuthException) {
-      if (e.code == 'anonymous_provider_disabled' || e.message.contains('nonymous')) {
-        return 'Сервер ещё не настроен: на нём выключен вход для новых юзеров.\nХозяину приложения: Supabase → Authentication → включить Anonymous sign-ins.';
-      }
-      if (e.statusCode == '429') return 'Слишком много попыток входа. Подожди минут 10.';
-      return 'Сервер не пустил: ${e.message}';
-    }
-    return 'Что-то пошло не так:\n$e';
+    return 'Что-то пошло не так. Попробуй ещё раз.';
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_uid == null) return const AuthScreen();
     return FutureBuilder<bool>(
-      future: _ready,
+      key: ValueKey(_uid),
+      future: _profile,
       builder: (context, snap) {
         if (snap.hasError) {
           return Scaffold(
@@ -80,18 +108,19 @@ class _StartGateState extends State<StartGate> {
                   Text(_explain(snap.error!), textAlign: TextAlign.center),
                   const SizedBox(height: 16),
                   FilledButton(
-                    onPressed: () => setState(() => _ready = _init()),
+                    onPressed: () => setState(() => _profile = _hasProfile(_uid!)),
                     child: const Text('Ещё раз'),
                   ),
+                  TextButton(onPressed: () => supa.auth.signOut(), child: const Text('Выйти')),
                 ]),
               ),
             ),
           );
         }
-        if (!snap.hasData) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
-        }
-        return snap.data! ? const ChatScreen() : const OnboardingScreen();
+        if (!snap.hasData) return const Scaffold(body: Center(child: KoreshOrb(size: 72)));
+        return snap.data!
+            ? ChatScreen(key: ValueKey('chat-$_uid'))
+            : OnboardingScreen(onDone: () => setState(() => _profile = Future.value(true)));
       },
     );
   }
