@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { charge, MONTH_TOKENS, monthUsed, planOf, TTS_TOKENS_PER_CHUNK } from "./plans.ts";
 
 // Живая озвучка ответов Кореша нейросетью Gemini TTS: с интонацией, эмоциями и паузами,
 // а не «робот из навигатора». Ключ Gemini остаётся на сервере, клиент получает только звук.
@@ -95,7 +96,13 @@ Deno.serve(withCors(async (req) => {
   if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS);
 
   // Лимит озвучки отдельно от сообщений: свой на юзера и общий на весь сервис
-  const { data: profile } = await admin.from("profiles").select("is_premium").eq("id", userId).maybeSingle();
+  const { data: profile } = await admin.from("profiles").select("is_premium, plan, plan_until, banned").eq("id", userId).maybeSingle();
+  if (profile?.banned) return json({ error: "banned" }, 403);
+  const plan = planOf(profile);
+  const paid = plan !== "free";
+  if (paid && (await monthUsed(admin, userId)) + TTS_TOKENS_PER_CHUNK > MONTH_TOKENS[plan]) {
+    return json({ error: "month_limit" }, 429);
+  }
   const { data: bump, error: bumpErr } = await admin.rpc("bump_tts", { p_user: userId }).single();
   if (bumpErr || !bump) {
     console.error("bump_tts", bumpErr?.message);
@@ -103,13 +110,15 @@ Deno.serve(withCors(async (req) => {
   }
   // deno-lint-ignore no-explicit-any
   const { user_count, global_count } = bump as any;
-  if (global_count > GLOBAL_TTS_DAILY) return json({ error: "global_limit" }, 503);
-  if (user_count > (profile?.is_premium ? PREMIUM_TTS_DAILY : FREE_TTS_DAILY)) return json({ error: "limit" }, 429);
+  if (!paid && global_count > GLOBAL_TTS_DAILY) return json({ error: "global_limit" }, 503);
+  if (!paid && user_count > (profile?.is_premium ? PREMIUM_TTS_DAILY : FREE_TTS_DAILY)) return json({ error: "limit" }, 429);
 
   let lastErr = "";
   for (const model of TTS_MODELS) {
     try {
-      return json(await synth(model, text));
+      const out = await synth(model, text);
+      if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
+      return json(out);
     } catch (e) {
       lastErr = (e as Error).message;
       console.error(`tts ${model}:`, lastErr.slice(0, 200));

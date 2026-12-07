@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter_pcm_sound/flutter_pcm_sound.dart';
 import 'package:record/record.dart' hide IosAudioCategory;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'live_audio.dart';
 import 'main.dart';
 import 'theme.dart';
 
@@ -51,7 +52,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   String? _error;
   bool _muted = false;
   bool _closing = false;
-  bool _playerReady = false;
+  final _audio = LiveAudio();
+  DateTime _lastLoud = DateTime(2000);
+  bool _ducked = false;
   double _level = 0; // громкость микрофона для анимации
   final _started = DateTime.now();
   Duration _elapsed = Duration.zero;
@@ -76,7 +79,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       allowed = await _recorder.hasPermission();
     } catch (_) {}
     if (!allowed) {
-      return _fail('Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.');
+      return _fail(kIsWeb
+          ? 'Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.'
+          : 'Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.');
     }
 
     // 2. Токен у нашего сервера (тут же проверяются лимиты)
@@ -119,11 +124,25 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   }
 
   Future<void> _startAudio() async {
-    // Плеер ответа: 24 кГц, 16 бит, моно
-    await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1, iosAudioCategory: IosAudioCategory.playAndRecord);
-    FlutterPcmSound.setFeedThreshold(4800);
-    FlutterPcmSound.setFeedCallback(_onFeed);
-    _playerReady = true;
+    // Плеер ответа: 24 кГц, 16 бит, моно, с плавной громкостью
+    _audio.onStart = () {
+      if (mounted && !_closing) {
+        setState(() {
+          _phase = _Phase.speaking;
+          _status = 'Кореш говорит…';
+        });
+      }
+    };
+    _audio.onIdle = () {
+      _ducked = false;
+      if (mounted && !_closing) {
+        setState(() {
+          _phase = _Phase.listening;
+          _status = 'Слушаю тебя…';
+        });
+      }
+    };
+    await _audio.init();
 
     // Микрофон: 16 кГц PCM16 моно, с шумо- и эхоподавлением (иначе кореш слышит сам себя)
     final stream = await _recorder.startStream(const RecordConfig(
@@ -140,11 +159,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       ),
     ));
     _micSub = stream.listen(_onMic);
-
-    // Кореш здоровается первым
-    _send({
-      'realtimeInput': {'text': 'Алло, это я, позвонил тебе.'}
-    });
+    // Кореш первым не начинает: ждёт, пока заговоришь ты
   }
 
   // ---------- аудио ----------
@@ -164,37 +179,28 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     }
     final lvl = (peak / 32768).clamp(0.0, 1.0);
     if (mounted && (lvl - _level).abs() > 0.05) setState(() => _level = lvl);
-  }
-
-  void _onFeed(int remaining) {
-    if (remaining == 0 && _phase == _Phase.speaking && mounted) {
-      setState(() {
-        _phase = _Phase.listening;
-        _status = 'Слушаю тебя…';
-      });
+    // Заговорил поверх кореша — сразу приглушаем его (не обрываем); если это был шум — возвращаем громкость
+    final now = DateTime.now();
+    if (lvl > 0.14) _lastLoud = now;
+    if (_phase == _Phase.speaking) {
+      if (!_ducked && lvl > 0.14) {
+        _ducked = true;
+        _audio.duck(true);
+      } else if (_ducked && now.difference(_lastLoud) > const Duration(milliseconds: 900)) {
+        _ducked = false;
+        _audio.duck(false);
+      }
     }
   }
 
-  Future<void> _playChunk(String b64) async {
-    if (!_playerReady) return;
-    final bytes = base64Decode(b64);
-    await FlutterPcmSound.feed(PcmArrayInt16(bytes: ByteData.sublistView(bytes)));
-    if (_phase != _Phase.speaking && mounted) {
-      setState(() {
-        _phase = _Phase.speaking;
-        _status = 'Кореш говорит…';
-      });
-    }
+  void _playChunk(String b64) {
+    if (_closing) return;
+    _audio.push(base64Decode(b64));
   }
 
-  /// Перебили (barge-in): мгновенно глушим то, что ещё не доиграло
-  Future<void> _stopPlayback() async {
-    if (!_playerReady) return;
-    _playerReady = false;
-    await FlutterPcmSound.release();
-    await FlutterPcmSound.setup(sampleRate: 24000, channelCount: 1, iosAudioCategory: IosAudioCategory.playAndRecord);
-    FlutterPcmSound.setFeedThreshold(4800);
-    _playerReady = true;
+  /// Перебили (barge-in): плавно уводим голос в ноль за ~0.3 с и слушаем
+  void _stopPlayback() {
+    _audio.fadeOut();
     if (mounted) {
       setState(() {
         _phase = _Phase.listening;
@@ -286,10 +292,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     try {
       await _recorder.stop();
     } catch (_) {}
-    try {
-      await FlutterPcmSound.release();
-    } catch (_) {}
-    _playerReady = false;
+    await _audio.dispose();
     await _wsSub?.cancel();
     try {
       await _ws?.sink.close();
@@ -304,7 +307,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
         .map((t) => {'role': t.role, 'text': t.text.toString().trim()})
         .where((t) => (t['text'] as String).isNotEmpty)
         .toList();
-    if (_callId == null || turns.isEmpty) return;
+    if (_callId == null) return; // сохраняем даже пустой звонок: сервер так считает его длительность
     try {
       final res = await supa.functions.invoke('voice-token', body: {
         'action': 'save',
@@ -327,7 +330,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       _closing = true;
       _micSub?.cancel();
       _recorder.stop().catchError((_) => null);
-      FlutterPcmSound.release().catchError((_) {});
+      _audio.dispose();
       _wsSub?.cancel();
       _ws?.sink.close();
       _ticker?.cancel();

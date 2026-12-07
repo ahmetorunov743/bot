@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://sxgicmerscqclddkvtpd.supabase.co; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>Кореш — админка</title>
+<style>
+:root{--bg:#0b0b0d;--card:#17171b;--line:#2a2a31;--text:#f2f2f4;--muted:#9a9aa3;--accent:#ff7a1a;--red:#ff5c5c;--green:#3ecf8e}
+@media (prefers-color-scheme: light){:root{--bg:#f4f4f6;--card:#fff;--line:#e2e2e8;--text:#111;--muted:#666}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:22px;margin:0 0 16px}h2{font-size:17px;margin:28px 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,textarea,button{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+textarea{width:100%;min-height:60px}
+button{cursor:pointer;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.ghost{background:transparent;color:var(--text);border-color:var(--line)}button.red{background:var(--red);border-color:var(--red)}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.stat b{display:block;font-size:24px}.stat span{color:var(--muted);font-size:13px}
+.muted{color:var(--muted);font-size:13px}.tag{display:inline-block;padding:2px 8px;border-radius:99px;background:var(--line);font-size:12px;margin-right:6px}
+.msg{white-space:pre-wrap;word-break:break-word;border-left:3px solid var(--line);padding:6px 10px;margin:6px 0}
+.msg.bot{border-color:var(--accent)}.bar{height:8px;background:var(--accent);border-radius:4px}
+#err{color:var(--red)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>🤙 Кореш — админка</h1>
+  <section id="login" class="card" hidden>
+    <p class="muted">Вход только для админов. Почта и пароль — те же, что в приложении.</p>
+    <div class="row"><input id="email" type="email" placeholder="Почта" autocomplete="username"><input id="pass" type="password" placeholder="Пароль" autocomplete="current-password"><button id="go">Войти</button></div>
+  </section>
+  <p id="err"></p>
+  <section id="app" hidden>
+    <div class="row"><span class="muted" id="who"></span><button class="ghost" id="logout">Выйти</button><button class="ghost" id="refresh">Обновить</button></div>
+    <h2>Сводка</h2>
+    <div class="stats" id="stats"></div>
+    <h2>Темы жалоб за 30 дней</h2>
+    <div class="card" id="cats"></div>
+    <h2>Жалобы и обращения</h2>
+    <div class="row">
+      <select id="fStatus"><option value="new">Новые</option><option value="seen">Просмотренные</option><option value="resolved">Решённые</option></select>
+      <select id="fCat"><option value="">Все темы</option></select>
+    </div>
+    <div id="reports"></div>
+    <h2>Пользователь</h2>
+    <div class="card">
+      <div class="row"><input id="q" placeholder="Почта или id" style="flex:1"><button id="find">Найти</button></div>
+      <div id="user"></div>
+    </div>
+  </section>
+</main>
+<script src="supabase-2.45.4.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

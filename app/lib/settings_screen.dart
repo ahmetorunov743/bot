@@ -5,6 +5,8 @@ import 'config.dart';
 import 'legal.dart';
 import 'main.dart';
 import 'plugins_screen.dart';
+import 'subscription_screen.dart';
+import 'support.dart';
 import 'theme.dart';
 import 'visuals.dart';
 
@@ -166,6 +168,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     trailing: TextButton(onPressed: _saveName, child: const Text('Сохранить')),
                   ),
                 ]),
+                IosSection(header: 'Подписка', children: [
+                  IosTile(
+                    icon: Icons.workspace_premium,
+                    color: kAccent,
+                    title: 'Подписка: Free, Plus, Pro',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionScreen())),
+                  ),
+                ]),
                 IosSection(header: 'Общение', children: [
                   SwitchListTile(
                     value: _mat,
@@ -181,6 +191,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ]),
                 IosSection(header: 'Оформление', children: [_themePicker()]),
+                IosSection(header: 'Помощь', children: [
+                  IosTile(icon: Icons.support_agent, color: const Color(0xFF30B0C7), title: 'Техподдержка',
+                      onTap: () => showSupportSheet(context)),
+                ]),
                 IosSection(header: 'Документы', children: [
                   IosTile(icon: Icons.privacy_tip, color: const Color(0xFF34C759), title: 'Политика конфиденциальности',
                       onTap: () => openLegal(context, LegalDoc.privacy)),

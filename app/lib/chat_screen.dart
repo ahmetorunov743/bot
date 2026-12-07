@@ -17,6 +17,7 @@ import 'theme.dart';
 import 'tts_player.dart';
 import 'url_clean.dart';
 import 'visuals.dart';
+import 'support.dart';
 import 'voice_call_screen.dart';
 
 class Conv {
@@ -474,14 +475,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _snack('Скопировал');
   }
 
-  Future<void> _report(ChatMsg m) async {
-    try {
-      await supa.from('reports').insert({'user_id': supa.auth.currentUser!.id, 'message_id': m.id, 'reason': 'user_report'});
-      _snack('Жалоба отправлена, разберёмся');
-    } catch (_) {
-      _snack('Не отправилось, попробуй позже');
-    }
-  }
+  Future<void> _report(ChatMsg m) => showSupportSheet(context, messageId: m.id);
 
   Future<void> _download(FileSeg f) async {
     try {
@@ -625,8 +619,14 @@ class _ChatScreenState extends State<ChatScreen> {
           const SizedBox(width: 6),
           if (hasText && !_listening)
             _roundBtn(Icons.arrow_upward_rounded, _typing ? null : _send, tooltip: 'Отправить')
-          else
+          else ...[
             _MicButton(listening: _listening, onTap: _typing ? null : _toggleMic),
+            if (!_listening) ...[
+              const SizedBox(width: 6),
+              // Звонок — внизу, рядом с микрофоном
+              _roundBtn(Icons.call_rounded, _typing ? null : _call, bg: k.card, fg: kAccent, tooltip: 'Позвонить корешу'),
+            ],
+          ],
         ]),
       ),
     );
@@ -661,7 +661,6 @@ class _ChatScreenState extends State<ChatScreen> {
           if (_typing) const Text('печатает…', style: TextStyle(fontSize: 12, color: kOrange)),
         ]),
         actions: [
-          if (!kIsWeb) IconButton(tooltip: 'Позвонить корешу', icon: const Icon(Icons.phone_outlined), onPressed: _typing ? null : _call),
           IconButton(tooltip: 'Настройки', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
         ],
       ),

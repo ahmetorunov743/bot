@@ -30,11 +30,12 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _info;
 
   static final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+  // Сюда ведут письма (подтверждение почты, сброс пароля) — и с сайта, и из APK, а не на localhost
   static const _redirect = 'https://ahmetorunov743.github.io/bot/';
   // Куда соцсеть вернёт в приложение на телефоне (этот адрес ловит AndroidManifest)
   static const _appRedirect = 'com.koreshsrayona.koresh://login-callback/';
 
-  /// Какие входы через соцсети включены на сервере (google, github, apple)
+  /// Какие входы через соцсети включены на сервере (google, github)
   Set<String> _providers = {};
 
   @override
@@ -133,7 +134,7 @@ class _AuthScreenState extends State<AuthScreen> {
         final res = await supa.auth.signUp(
           email: _email.text.trim(),
           password: _pass.text,
-          emailRedirectTo: kIsWeb ? _redirect : null,
+          emailRedirectTo: _redirect,
         );
         if (res.session == null) {
           setState(() => _info = 'Отправил письмо на ${_email.text.trim()}. Подтверди почту и заходи.');
@@ -170,7 +171,7 @@ class _AuthScreenState extends State<AuthScreen> {
     }
     setState(() => _busy = true);
     try {
-      await supa.auth.resetPasswordForEmail(e, redirectTo: kIsWeb ? _redirect : null);
+      await supa.auth.resetPasswordForEmail(e, redirectTo: _redirect);
     } catch (_) {/* не палим, есть ли такой аккаунт */}
     if (mounted) {
       setState(() {
@@ -203,8 +204,6 @@ class _AuthScreenState extends State<AuthScreen> {
                   Text(_signup ? 'Заводи аккаунт — и погнали' : 'С возвращением, брат',
                       textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 16)),
                   const SizedBox(height: 26),
-                  _social('apple', 'Apple', const Icon(Icons.apple, size: 24), dark ? Colors.white : Colors.black,
-                      dark ? Colors.black : Colors.white, OAuthProvider.apple),
                   _social(
                       'google',
                       'Google',
@@ -300,7 +299,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     TextButton(onPressed: _busy ? null : _reset, child: Text('Забыл пароль', style: TextStyle(color: k.muted))),
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text('Входя через Apple, Google или GitHub, ты подтверждаешь, что тебе есть 18, и принимаешь условия и политику конфиденциальности.',
+                    child: Text('Входя через Google или GitHub, ты подтверждаешь, что тебе есть 18, и принимаешь условия и политику конфиденциальности.',
                         textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 12)),
                   ),
                   const SizedBox(height: 24),
