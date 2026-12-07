@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'config.dart';
 import 'legal.dart';
 import 'main.dart';
 import 'theme.dart';
@@ -27,6 +31,80 @@ class _AuthScreenState extends State<AuthScreen> {
 
   static final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   static const _redirect = 'https://ahmetorunov743.github.io/bot/';
+  // Куда соцсеть вернёт в приложение на телефоне (этот адрес ловит AndroidManifest)
+  static const _appRedirect = 'com.koreshsrayona.koresh://login-callback/';
+
+  /// Какие входы через соцсети включены на сервере (google, github, apple)
+  Set<String> _providers = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProviders();
+  }
+
+  Future<void> _loadProviders() async {
+    try {
+      final r = await http
+          .get(Uri.parse('$supabaseUrl/auth/v1/settings'), headers: {'apikey': supabaseAnonKey})
+          .timeout(const Duration(seconds: 10));
+      final ext = (jsonDecode(r.body) as Map)['external'] as Map;
+      if (mounted) setState(() => _providers = {for (final e in ext.entries) if (e.value == true) e.key as String});
+    } catch (_) {}
+  }
+
+  Future<void> _oauth(OAuthProvider p, String id, String title) async {
+    if (!_providers.contains(id)) {
+      setState(() {
+        _error = 'Вход через $title скоро включим. Пока заходи по почте.';
+        _info = null;
+      });
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      if (supa.auth.currentUser?.isAnonymous == true) await supa.auth.signOut();
+      await supa.auth.signInWithOAuth(
+        p,
+        redirectTo: kIsWeb ? _redirect : _appRedirect,
+        authScreenLaunchMode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+      );
+      // дальше вернёмся по ссылке, Supabase сам поднимет сессию, StartGate всё увидит
+    } on AuthException catch (e) {
+      setState(() => _error = _explain(e));
+    } catch (_) {
+      setState(() => _error = 'Не открылся вход через $title. Попробуй ещё раз.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _social(String id, String title, Widget icon, Color bg, Color fg, OAuthProvider p) {
+    final on = _providers.contains(id);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SizedBox(
+        height: 50,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            backgroundColor: bg,
+            foregroundColor: fg,
+            side: BorderSide(color: fg.withValues(alpha: 0.15)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          onPressed: _busy ? null : () => _oauth(p, id, title),
+          child: Opacity(
+            opacity: on ? 1 : 0.55,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              SizedBox(width: 22, child: Center(child: icon)),
+              const SizedBox(width: 10),
+              Text('Войти через $title', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
 
   String? _validate() {
     final e = _email.text.trim();
@@ -106,6 +184,7 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final k = KColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       body: Stack(children: [
         const Positioned.fill(child: Aurora(intensity: 0.8)),
@@ -123,7 +202,29 @@ class _AuthScreenState extends State<AuthScreen> {
                   const SizedBox(height: 6),
                   Text(_signup ? 'Заводи аккаунт — и погнали' : 'С возвращением, брат',
                       textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 16)),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 26),
+                  _social('apple', 'Apple', const Icon(Icons.apple, size: 24), dark ? Colors.white : Colors.black,
+                      dark ? Colors.black : Colors.white, OAuthProvider.apple),
+                  _social(
+                      'google',
+                      'Google',
+                      const Text('G', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF4285F4))),
+                      dark ? const Color(0xFF1C1C1E) : Colors.white,
+                      dark ? Colors.white : Colors.black,
+                      OAuthProvider.google),
+                  _social('github', 'GitHub', const Icon(Icons.code, size: 22), const Color(0xFF24292F), Colors.white,
+                      OAuthProvider.github),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(children: [
+                      Expanded(child: Divider(color: k.muted.withValues(alpha: 0.3))),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text('или по почте', style: TextStyle(color: k.muted, fontSize: 13)),
+                      ),
+                      Expanded(child: Divider(color: k.muted.withValues(alpha: 0.3))),
+                    ]),
+                  ),
                   TextField(
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
@@ -197,6 +298,11 @@ class _AuthScreenState extends State<AuthScreen> {
                   ),
                   if (!_signup)
                     TextButton(onPressed: _busy ? null : _reset, child: Text('Забыл пароль', style: TextStyle(color: k.muted))),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('Входя через Apple, Google или GitHub, ты подтверждаешь, что тебе есть 18, и принимаешь условия и политику конфиденциальности.',
+                        textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 12)),
+                  ),
                   const SizedBox(height: 24),
                   Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                     const OrvenaLogo(size: 18),

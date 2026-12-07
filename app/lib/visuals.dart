@@ -2,8 +2,32 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'theme.dart';
+
+/// Непрерывные часы для анимаций: время просто идёт вперёд, без «конца цикла» —
+/// поэтому ничего не дёргается и не начинается заново.
+/// Часы общие на всё приложение: при смене экрана кружок продолжает с того же места.
+final Stopwatch _appClock = Stopwatch()..start();
+
+mixin _Clock<T extends StatefulWidget> on State<T>, SingleTickerProviderStateMixin<T> {
+  final ValueNotifier<double> seconds = ValueNotifier(_appClock.elapsedMicroseconds / 1e6);
+  late final Ticker _ticker = createTicker((_) => seconds.value = _appClock.elapsedMicroseconds / 1e6)..start();
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker; // запускаем
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    seconds.dispose();
+    super.dispose();
+  }
+}
 
 /// Северное сияние в оранжево-янтарных тонах: мягкие ленты света, плавно плывут.
 class Aurora extends StatefulWidget {
@@ -14,14 +38,7 @@ class Aurora extends StatefulWidget {
   State<Aurora> createState() => _AuroraState();
 }
 
-class _AuroraState extends State<Aurora> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 18))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+class _AuroraState extends State<Aurora> with SingleTickerProviderStateMixin, _Clock {
 
   @override
   Widget build(BuildContext context) {
@@ -29,9 +46,9 @@ class _AuroraState extends State<Aurora> with SingleTickerProviderStateMixin {
     return IgnorePointer(
       child: RepaintBoundary(
         child: AnimatedBuilder(
-          animation: _c,
+          animation: seconds,
           builder: (_, __) => CustomPaint(
-            painter: _AuroraPainter(_c.value * 2 * math.pi, dark, widget.intensity),
+            painter: _AuroraPainter(seconds.value * 2 * math.pi / 18, dark, widget.intensity),
             size: Size.infinite,
           ),
         ),
@@ -109,14 +126,7 @@ class KoreshOrb extends StatefulWidget {
   State<KoreshOrb> createState() => _KoreshOrbState();
 }
 
-class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2400))..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMixin, _Clock {
 
   @override
   Widget build(BuildContext context) {
@@ -125,9 +135,9 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
       width: s,
       height: s,
       child: AnimatedBuilder(
-        animation: _c,
+        animation: seconds,
         builder: (_, __) {
-          final v = _c.value;
+          final v = seconds.value / 2.4; // оборотов с момента появления — растёт бесконечно
           final breathe = 0.92 + 0.08 * math.sin(v * 2 * math.pi);
           return Stack(alignment: Alignment.center, children: [
             Transform.rotate(angle: v * 2 * math.pi, child: _ring(s, 3)),

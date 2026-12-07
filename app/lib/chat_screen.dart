@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -13,6 +14,7 @@ import 'main.dart';
 import 'plugins_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
+import 'tts_player.dart';
 import 'url_clean.dart';
 import 'visuals.dart';
 import 'voice_call_screen.dart';
@@ -57,7 +59,9 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final List<ChatMsg> _msgs = [];
   final List<Conv> _convs = [];
-  final _tts = FlutterTts();
+  final _tts = FlutterTts(); // запасной голос телефона, если живой недоступен
+  final _player = PcmPlayer(); // живой голос с сервера
+  int _speakRun = 0; // номер текущей озвучки: новая/стоп отменяют старую
   final _stt = SpeechToText();
   String? _convId; // null = новый чат, создастся на сервере с первым сообщением
   bool _loading = true;
@@ -80,6 +84,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _speakRun++;
+    _player.dispose();
     _tts.stop();
     _stt.cancel();
     super.dispose();
@@ -111,11 +117,11 @@ class _ChatScreenState extends State<ChatScreen> {
     await _loadHistory();
   }
 
-  /// Вернулись на сайт после входа в GitHub: ?code=…&state=… → сервер проверит, что state выписан нам
+  /// Вернулись на сайт после подключения GitHub (через gh.html): ?ghcode=…&ghstate=… → сервер проверит, что state выписан нам
   Future<void> _finishGithub() async {
     if (!kIsWeb) return;
     final q = Uri.base.queryParameters;
-    final code = q['code'], state = q['state'];
+    final code = q['ghcode'], state = q['ghstate'];
     if (code == null || state == null) return;
     cleanBrowserUrl();
     try {
@@ -248,21 +254,70 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ---------- Озвучка ----------
+  /// Режем текст на куски по предложениям (каждый кусок озвучивается отдельно, следующий грузится заранее)
+  static List<String> _chunks(String text, {int max = 600}) {
+    final parts = RegExp(r'[^.!?…\n]+[.!?…]*\s*').allMatches(text).map((m) => m.group(0)!).toList();
+    final out = <String>[];
+    var cur = '';
+    for (var p in parts) {
+      while (p.length > max) {
+        out.add(p.substring(0, max));
+        p = p.substring(max);
+      }
+      if ((cur + p).length > max && cur.trim().isNotEmpty) {
+        out.add(cur.trim());
+        cur = '';
+      }
+      cur += p;
+    }
+    if (cur.trim().isNotEmpty) out.add(cur.trim());
+    return out;
+  }
+
+  Future<(Uint8List, int)?> _fetchVoice(String text) async {
+    try {
+      final res = await supa.functions.invoke('tts', body: {'text': text}).timeout(const Duration(seconds: 45));
+      final d = res.data as Map;
+      return (base64Decode(d['audio'] as String), (d['rate'] as num?)?.toInt() ?? 24000);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _speak(String key, String text) async {
     if (_speakingKey == key) return _stopSpeaking();
+    final run = ++_speakRun;
+    await _player.stop();
     await _tts.stop();
     final t = text.trim();
     if (t.isEmpty) return;
     setState(() => _speakingKey = key);
+    final chunks = _chunks(t.length > 6000 ? t.substring(0, 6000) : t);
+    bool alive() => mounted && run == _speakRun;
     try {
-      await _tts.speak(t.length > 4000 ? t.substring(0, 4000) : t);
+      var next = _fetchVoice(chunks.first);
+      for (var i = 0; i < chunks.length; i++) {
+        final cur = await next;
+        if (!alive()) return;
+        if (cur == null) {
+          // Живой голос недоступен (лимит/сеть) — дочитываем голосом телефона
+          if (i == 0) _snack('Живой голос щас недоступен — читаю голосом телефона');
+          await _tts.speak(chunks.sublist(i).join(' '));
+          return; // _speakingKey сбросит completion handler
+        }
+        if (i + 1 < chunks.length) next = _fetchVoice(chunks[i + 1]);
+        await _player.play(cur.$1, cur.$2);
+        if (!alive()) return;
+      }
     } catch (_) {
-      setState(() => _speakingKey = null);
-      _snack('Озвучка недоступна на этом устройстве');
+      if (alive()) _snack('Озвучка недоступна на этом устройстве');
     }
+    if (alive()) setState(() => _speakingKey = null);
   }
 
   void _stopSpeaking() {
+    _speakRun++;
+    _player.stop();
     _tts.stop();
     if (mounted) setState(() => _speakingKey = null);
   }
@@ -315,6 +370,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ---------- Прочее ----------
   Future<void> _call() async {
+    _stopSpeaking(); // звонку нужен динамик целиком
     final id = await Navigator.of(context).push<String?>(
       MaterialPageRoute(builder: (_) => VoiceCallScreen(conversationId: _convId), fullscreenDialog: true),
     );

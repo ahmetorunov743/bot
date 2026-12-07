@@ -6,7 +6,7 @@ export const GH_CLIENT_ID = Deno.env.get("GITHUB_CLIENT_ID") ?? "";
 const GH_CLIENT_SECRET = Deno.env.get("GITHUB_CLIENT_SECRET") ?? "";
 export const GH_CONFIGURED = Boolean(GH_CLIENT_ID && GH_CLIENT_SECRET);
 // Куда GitHub возвращает после входа (должно совпадать с Callback URL в настройках GitHub App)
-export const GH_REDIRECT = Deno.env.get("GITHUB_REDIRECT_URL") ?? "https://ahmetorunov743.github.io/bot/";
+export const GH_REDIRECT = Deno.env.get("GITHUB_REDIRECT_URL") ?? "https://ahmetorunov743.github.io/bot/gh.html";
 const SECRET = Deno.env.get("GITHUB_TOKEN_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const enc = new TextEncoder();
