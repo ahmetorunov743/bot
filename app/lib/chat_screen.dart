@@ -827,9 +827,6 @@ class _ChatScreenState extends State<ChatScreen> {
           Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
           if (_typing) const Text('печатает…', style: TextStyle(fontSize: 12, color: kOrange)),
         ]),
-        actions: [
-          IconButton(tooltip: 'Настройки', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
-        ],
       ),
       body: Column(children: [
         Expanded(
