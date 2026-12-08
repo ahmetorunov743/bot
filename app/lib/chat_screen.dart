@@ -15,6 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'attachments.dart';
+import 'config.dart';
 import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
@@ -362,18 +363,58 @@ class _ChatScreenState extends State<ChatScreen> {
     return out;
   }
 
-  Future<(Uint8List, int)?> _fetchVoice(String text) async {
+  /// Запрос озвучки куска. Стартует сразу (можно заранее), байты копятся, пока плеер не возьмёт.
+  /// Сервер отдаёт сырой PCM16 24 кГц потоком — первый звук через секунду-две, а не после всей генерации.
+  Stream<Uint8List> _voiceStream(String text) {
+    final ctrl = StreamController<Uint8List>();
+    () async {
+      final client = http.Client();
+      try {
+        final token = supa.auth.currentSession?.accessToken;
+        if (token == null) throw 'no session';
+        final req = http.Request('POST', Uri.parse('$supabaseUrl/functions/v1/tts'))
+          ..headers.addAll({'Authorization': 'Bearer $token', 'apikey': supabaseAnonKey, 'Content-Type': 'application/json'})
+          ..body = jsonEncode({'text': text, 'stream': true});
+        final res = await client.send(req).timeout(const Duration(seconds: 30));
+        if (res.statusCode != 200 || !(res.headers['content-type'] ?? '').contains('octet-stream')) throw 'tts ${res.statusCode}';
+        await for (final b in res.stream) {
+          if (ctrl.isClosed) break;
+          ctrl.add(b is Uint8List ? b : Uint8List.fromList(b));
+        }
+      } catch (e) {
+        if (!ctrl.isClosed) ctrl.addError(e);
+      } finally {
+        client.close();
+        if (!ctrl.isClosed) await ctrl.close();
+      }
+    }();
+    return ctrl.stream;
+  }
+
+  /// Ждём первые байты: null — живой голос недоступен (лимит/сеть), иначе поток с самого начала
+  static Future<Stream<Uint8List>?> _firstAudio(Stream<Uint8List> s) async {
+    final it = StreamIterator(s);
     try {
-      final res = await supa.functions.invoke('tts', body: {'text': text}).timeout(const Duration(seconds: 45));
-      final d = res.data as Map;
-      return (base64Decode(d['audio'] as String), (d['rate'] as num?)?.toInt() ?? 24000);
+      if (!await it.moveNext().timeout(const Duration(seconds: 30))) return null;
     } catch (_) {
       return null;
     }
+    final first = it.current;
+    Stream<Uint8List> all() async* {
+      yield first;
+      try {
+        while (await it.moveNext()) {
+          yield it.current;
+        }
+      } catch (_) {/* обрыв — доиграем, что пришло */}
+    }
+
+    return all();
   }
 
   Future<void> _speak(String key, String text) async {
     if (_speakingKey == key) return _stopSpeaking();
+    _player.warmUp();
     final run = ++_speakRun;
     await _player.stop();
     await _tts.stop();
@@ -383,9 +424,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final chunks = _chunks(t.length > 6000 ? t.substring(0, 6000) : t);
     bool alive() => mounted && run == _speakRun;
     try {
-      var next = _fetchVoice(chunks.first);
+      var next = _voiceStream(chunks.first);
       for (var i = 0; i < chunks.length; i++) {
-        final cur = await next;
+        final cur = await _firstAudio(next);
         if (!alive()) return;
         if (cur == null) {
           // Живой голос недоступен (лимит/сеть) — дочитываем голосом телефона
@@ -393,8 +434,9 @@ class _ChatScreenState extends State<ChatScreen> {
           await _tts.speak(chunks.sublist(i).join(' '));
           return; // _speakingKey сбросит completion handler
         }
-        if (i + 1 < chunks.length) next = _fetchVoice(chunks[i + 1]);
-        await _player.play(cur.$1, cur.$2);
+        // следующий кусок заказываем, пока играет текущий
+        if (i + 1 < chunks.length) next = _voiceStream(chunks[i + 1]);
+        await _player.playStream(cur, 24000);
         if (!alive()) return;
       }
     } catch (_) {
@@ -1224,6 +1266,20 @@ class _ImageCardState extends State<_ImageCard> {
     }
   }
 
+  Future<void> _share() async {
+    final u = _url;
+    if (u == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 30));
+      if (r.statusCode != 200) throw Exception();
+      final ext = widget.path.split('.').last;
+      await shareBytes('koresh-${DateTime.now().millisecondsSinceEpoch}.$ext', r.bodyBytes, ext == 'png' ? 'image/png' : 'image/jpeg');
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не получилось отправить')));
+    }
+  }
+
   void _open() {
     final u = _url;
     if (u == null) return;
@@ -1267,12 +1323,21 @@ class _ImageCardState extends State<_ImageCard> {
           Positioned(
             right: 8,
             bottom: 8,
-            child: IconButton.filled(
-              tooltip: 'Сохранить',
-              style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
-              icon: const Icon(Icons.download_rounded, size: 20),
-              onPressed: _download,
-            ),
+            child: Row(children: [
+              IconButton.filled(
+                tooltip: 'Отправить',
+                style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                icon: const Icon(Icons.ios_share_rounded, size: 20),
+                onPressed: _share,
+              ),
+              const SizedBox(width: 6),
+              IconButton.filled(
+                tooltip: 'Сохранить',
+                style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+                icon: const Icon(Icons.download_rounded, size: 20),
+                onPressed: _download,
+              ),
+            ]),
           ),
       ]),
     );
@@ -1321,6 +1386,13 @@ class _FileCard extends StatelessWidget {
         ),
         IconButton(tooltip: 'Открыть', icon: const Icon(Icons.visibility_outlined, size: 20), onPressed: onOpen),
         if (onCopy != null) IconButton(tooltip: 'Скопировать содержимое', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
+        IconButton(
+          tooltip: 'Отправить',
+          icon: const Icon(Icons.ios_share_rounded, size: 20),
+          onPressed: () => shareGeneratedFile(seg).catchError((_) {
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не получилось отправить')));
+          }),
+        ),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(44, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
           onPressed: onDownload,

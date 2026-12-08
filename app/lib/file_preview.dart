@@ -72,6 +72,7 @@ class FilePreviewScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final actions = [
       if (!_isPdf) IconButton(tooltip: 'Скопировать', icon: const Icon(Icons.copy_rounded), onPressed: () => _copy(context)),
+      IconButton(tooltip: 'Отправить', icon: const Icon(Icons.ios_share_rounded), onPressed: () => shareGeneratedFile(file).catchError((_) {})),
       IconButton(tooltip: 'Скачать', icon: const Icon(Icons.download_rounded), onPressed: () => onDownload(file)),
     ];
     final title = Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16));

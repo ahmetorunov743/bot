@@ -8,6 +8,50 @@ class PcmPlayer {
   web.HTMLAudioElement? _audio;
   String? _url;
   Completer<void>? _done;
+  web.AudioContext? _ctx;
+  List<web.AudioBufferSourceNode> _srcs = [];
+
+  /// AudioContext создаём прямо в нажатии (иначе браузер не даст играть звук)
+  void warmUp() {
+    try {
+      final c = _ctx ??= web.AudioContext();
+      if (c.state == 'suspended') c.resume();
+    } catch (_) {}
+  }
+
+  /// Потоковая озвучка: каждый кусок PCM ставим в очередь Web Audio сразу, как пришёл.
+  Future<void> playStream(Stream<Uint8List> pcm, int rate) async {
+    await stop();
+    warmUp();
+    final ctx = _ctx;
+    if (ctx == null) return;
+    final done = _done = Completer<void>();
+    final srcs = _srcs = [];
+    var t = 0.0;
+    await for (final b in pcm) {
+      if (done.isCompleted) return;
+      final n = b.length ~/ 2;
+      if (n == 0) continue;
+      final bd = ByteData.sublistView(b);
+      final f = Float32List(n);
+      for (var i = 0; i < n; i++) {
+        f[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      }
+      final buf = ctx.createBuffer(1, n, rate);
+      buf.copyToChannel(f.toJS, 0);
+      final src = ctx.createBufferSource()..buffer = buf;
+      src.connect(ctx.destination);
+      final now = ctx.currentTime;
+      if (t < now + 0.02) t = now + 0.05; // сеть подтормозила — продолжаем без наложения
+      src.start(t);
+      t += n / rate;
+      srcs.add(src);
+    }
+    if (done.isCompleted) return;
+    final left = ((t - ctx.currentTime) * 1000).round() + 150;
+    await Future.any([done.future, Future.delayed(Duration(milliseconds: left.clamp(0, 120000)))]);
+    if (!done.isCompleted) done.complete();
+  }
 
   Future<void> play(Uint8List pcm, int rate) async {
     await stop();
@@ -41,6 +85,12 @@ class PcmPlayer {
   }
 
   Future<void> stop() async {
+    for (final s in _srcs) {
+      try {
+        s.stop();
+      } catch (_) {}
+    }
+    _srcs = [];
     final d = _done, a = _audio, u = _url;
     _done = null;
     if (a != null && u != null) _cleanup(a, u);

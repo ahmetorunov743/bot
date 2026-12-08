@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:share_plus/share_plus.dart';
 
 /// Кусок ответа: обычный текст, блок кода (копируется отдельно) или файл.
 sealed class Segment {}
@@ -157,6 +158,27 @@ Future<String?> saveGeneratedFile(FileSeg f) async {
   final isPdf = f.ext == 'pdf';
   final bytes = isPdf ? await buildPdf(f.content) : Uint8List.fromList(utf8.encode(f.content));
   return saveBytes(base, f.ext, bytes, pdf: isPdf);
+}
+
+/// Поделиться готовым файлом: системное меню «Отправить» (Telegram, WhatsApp, почта…).
+/// Где браузер не умеет делиться файлами — просто скачиваем.
+Future<void> shareGeneratedFile(FileSeg f) async {
+  final isPdf = f.ext == 'pdf';
+  final bytes = isPdf ? await buildPdf(f.content) : Uint8List.fromList(utf8.encode(f.content));
+  await shareBytes(f.name, bytes, isPdf ? 'application/pdf' : 'text/plain');
+}
+
+Future<void> shareBytes(String name, Uint8List bytes, String mime) async {
+  final dot = name.lastIndexOf('.');
+  try {
+    final r = await SharePlus.instance.share(ShareParams(files: [XFile.fromData(bytes, name: name, mimeType: mime)], fileNameOverrides: [name]));
+    if (r.status != ShareResultStatus.unavailable) return;
+  } catch (_) {
+    if (!kIsWeb) rethrow;
+  }
+  // Браузер на компе не умеет «поделиться» — отдаём как скачивание
+  await saveBytes(dot > 0 ? name.substring(0, dot) : name, dot > 0 ? name.substring(dot + 1) : 'bin', bytes,
+      pdf: mime == 'application/pdf');
 }
 
 Future<String?> saveBytes(String base, String ext, Uint8List bytes, {bool pdf = false, MimeType? mime}) {
