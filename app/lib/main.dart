@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_screen.dart';
@@ -79,8 +80,14 @@ class _StartGateState extends State<StartGate> {
   }
 
   Future<bool> _hasProfile(String uid) async {
+    // Уже знакомились на этом устройстве — сразу в чат, без ожидания сервера
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'has_profile_$uid';
+    if (prefs.getBool(key) == true) return true;
     final p = await supa.from('profiles').select('name').eq('id', uid).maybeSingle().timeout(const Duration(seconds: 20));
-    return p != null && (p['name'] as String?)?.isNotEmpty == true;
+    final ok = p != null && (p['name'] as String?)?.isNotEmpty == true;
+    if (ok) await prefs.setBool(key, true);
+    return ok;
   }
 
   @override
@@ -125,7 +132,10 @@ class _StartGateState extends State<StartGate> {
         if (!snap.hasData) return const Scaffold(body: Center(child: KoreshOrb(size: 72)));
         return snap.data!
             ? ChatScreen(key: ValueKey('chat-$_uid'))
-            : OnboardingScreen(onDone: () => setState(() => _profile = Future.value(true)));
+            : OnboardingScreen(onDone: () {
+            SharedPreferences.getInstance().then((p) => p.setBool('has_profile_$_uid', true));
+            setState(() => _profile = Future.value(true));
+          });
       },
     );
   }

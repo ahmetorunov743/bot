@@ -50,8 +50,8 @@ Deno.serve(withCors(async (req) => {
   // Отзываем доступ к GitHub, пока токен ещё есть
   const gh = await getUserToken(admin, uid, false).catch(() => null);
   if (gh) await revokeToken(gh);
-  // Файлы в Storage каскадом не удаляются — чистим папки images/{uid}/ и uploads/{uid}/ сами
-  for (const name of ["images", "uploads"]) {
+  // Файлы в Storage каскадом не удаляются — чистим папки images/, uploads/ и outputs/{uid}/ сами
+  for (const name of ["images", "uploads", "outputs"]) {
     const bucket = admin.storage.from(name);
     for (let i = 0; i < 50; i++) {
       const { data: files, error: lsErr } = await bucket.list(uid, { limit: 1000 });

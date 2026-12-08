@@ -114,13 +114,101 @@ class _AuroraPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_AuroraPainter old) => old.t != t || old.dark != dark;
+  bool shouldRepaint(_AuroraPainter old) => old.t != t || old.dark != dark || old.k != k;
+}
+
+/// Сияние снизу экрана, пока Кореш отвечает (как у голосовых ассистентов):
+/// мягкие янтарные пятна света «гуляют» вдоль нижнего края. Появляется и гаснет плавно.
+class AuroraGlow extends StatefulWidget {
+  const AuroraGlow({super.key, required this.active, this.height = 240});
+  final bool active;
+  final double height;
+
+  @override
+  State<AuroraGlow> createState() => _AuroraGlowState();
+}
+
+class _AuroraGlowState extends State<AuroraGlow> with SingleTickerProviderStateMixin, _Clock {
+  late bool _shown = widget.active; // рисуем, пока виден (и пока гаснет)
+
+  @override
+  void didUpdateWidget(AuroraGlow old) {
+    super.didUpdateWidget(old);
+    if (widget.active) _shown = true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: widget.active ? 1 : 0,
+        duration: Duration(milliseconds: widget.active ? 450 : 700),
+        curve: Curves.easeOut,
+        onEnd: () {
+          if (!widget.active && mounted) setState(() => _shown = false);
+        },
+        child: SizedBox(
+          height: widget.height,
+          width: double.infinity,
+          child: _shown
+              ? RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: seconds,
+                    builder: (_, __) => CustomPaint(painter: _GlowPainter(seconds.value, dark)),
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _GlowPainter extends CustomPainter {
+  _GlowPainter(this.t, this.dark);
+  final double t;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final a = dark ? 1.0 : 0.7;
+    final blobs = <(Color, double, double, double)>[
+      // цвет, скорость, фаза, размер
+      (kOrange, 0.55, 0.0, 0.75),
+      (kAccent, 0.40, 2.1, 0.9),
+      (const Color(0xFFFF4F8B), 0.65, 4.0, 0.6),
+      (const Color(0xFFFFD36B), 0.33, 5.3, 0.7),
+    ];
+    for (final (color, speed, phase, r) in blobs) {
+      final x = w * (0.5 + 0.42 * math.sin(t * speed + phase));
+      final y = h * (0.98 - 0.12 * (0.5 + 0.5 * math.sin(t * speed * 1.7 + phase * 2)));
+      final rad = w * r * (0.85 + 0.15 * math.sin(t * 1.3 + phase));
+      final paint = Paint()
+        ..shader = ui.Gradient.radial(Offset(x, y), rad, [
+          color.withValues(alpha: 0.55 * a),
+          color.withValues(alpha: 0.18 * a),
+          color.withValues(alpha: 0),
+        ], const [0, 0.45, 1])
+        ..blendMode = dark ? BlendMode.plus : BlendMode.srcOver;
+      canvas.save();
+      canvas.scale(1, 0.55); // приплюснутые пятна — свет стелется по низу
+      canvas.translate(0, h / 0.55 - h);
+      canvas.drawCircle(Offset(x, y), rad, paint);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GlowPainter old) => old.t != t || old.dark != dark;
 }
 
 /// Логотип Кореша: янтарное ядро и кольца, крутятся (как на загрузке сайта).
 class KoreshOrb extends StatefulWidget {
-  const KoreshOrb({super.key, this.size = 96});
+  const KoreshOrb({super.key, this.size = 96, this.bg});
   final double size;
+  final Color? bg; // цвет фона под кольцами (по умолчанию — фон экрана)
 
   @override
   State<KoreshOrb> createState() => _KoreshOrbState();
@@ -175,7 +263,7 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
           ),
           child: Padding(
             padding: EdgeInsets.all(w),
-            child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: Theme.of(context).scaffoldBackgroundColor)),
+            child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: widget.bg ?? Theme.of(context).scaffoldBackgroundColor)),
           ),
         ),
       );

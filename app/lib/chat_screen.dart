@@ -25,6 +25,7 @@ import 'theme.dart';
 import 'tts_player.dart';
 import 'url_clean.dart';
 import 'visuals.dart';
+import 'sfx.dart';
 import 'support.dart';
 import 'voice_call_screen.dart';
 
@@ -101,6 +102,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _input.addListener(() => setState(() {}));
     _initTts();
     _init();
+    Sfx.warmUp();
   }
 
   @override
@@ -239,7 +241,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _send([String? override]) async {
     if (_listening) {
-      // отправили с клавиатуры посреди записи — запись заканчиваем
+      // отправили посреди записи — запись заканчиваем
+      Sfx.send();
       _listening = false;
       _recTimer?.cancel();
       _stt.stop().catchError((_) {});
@@ -272,7 +275,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'message': text,
         'conversation_id': convAtSend,
         if (sentAtts.isNotEmpty) 'attachments': [for (final a in sentAtts) {'path': a.path, 'name': a.name}],
-      }).timeout(const Duration(seconds: 120));
+      }).timeout(const Duration(seconds: 240)); // документы через скиллы собираются до ~2 минут
       final data = res.data as Map<String, dynamic>;
       if (!alive()) {
         // Юзер нажал «стоп»: ответ не показываем и стираем пару из истории
@@ -479,6 +482,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _sttReady = false;
       }
       if (!_sttReady) {
+        Sfx.error();
         _snack(kIsWeb ? 'Браузер не умеет распознавать голос. Попробуй Chrome.' : 'Нет доступа к микрофону или распознаванию речи');
         return;
       }
@@ -496,6 +500,7 @@ class _ChatScreenState extends State<ChatScreen> {
         setState(() {});
       }
     });
+    Sfx.micOn();
     setState(() => _listening = true);
     await _listenChunk();
   }
@@ -550,7 +555,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _input.text = _recBefore;
       _input.selection = TextSelection.collapsed(offset: _input.text.length);
     }
-    if (send && _input.text.trim().isNotEmpty) _send();
+    if (send && _input.text.trim().isNotEmpty) {
+      Sfx.send();
+      _send();
+    }
   }
 
   String get _recClock {
@@ -563,6 +571,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // ---------- Прочее ----------
   Future<void> _call() async {
     _stopSpeaking(); // звонку нужен динамик целиком
+    Sfx.callStart();
     final id = await Navigator.of(context).push<String?>(
       MaterialPageRoute(builder: (_) => VoiceCallScreen(conversationId: _convId), fullscreenDialog: true),
     );
@@ -888,7 +897,24 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(children: [
         Expanded(
-          child: _loading
+          child: Stack(children: [
+            Positioned.fill(child: _messages()),
+            // Пока Кореш думает или говорит — снизу гуляет сияние
+            Positioned(left: 0, right: 0, bottom: 0, child: AuroraGlow(active: _typing || _speakingKey != null, height: 200)),
+          ]),
+        ),
+        if (_left != null && _left! <= 5)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Text(_left == 0 ? 'Лимит на сегодня всё' : 'Осталось сообщений сегодня: $_left', style: TextStyle(color: k.muted, fontSize: 12)),
+          ),
+        _composer(),
+      ]),
+    );
+  }
+
+  Widget _messages() {
+    return _loading
               ? const Center(child: CircularProgressIndicator())
               : (_msgs.isEmpty && !_typing)
                   ? _empty()
@@ -911,16 +937,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 onDownload: _download,
                               );
                       },
-                    ),
-        ),
-        if (_left != null && _left! <= 5)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Text(_left == 0 ? 'Лимит на сегодня всё' : 'Осталось сообщений сегодня: $_left', style: TextStyle(color: k.muted, fontSize: 12)),
-          ),
-        _composer(),
-      ]),
-    );
+                    );
   }
 }
 
@@ -1074,6 +1091,7 @@ class _BotMessage extends StatelessWidget {
                   onCopy: f.ext == 'pdf' ? null : () => onCopy(f.content),
                 ),
               ImageSeg(:final path) => _ImageCard(path: path),
+              final DocSeg d => _DocCard(seg: d),
             },
           if (!msg.system)
             Row(children: [
@@ -1339,6 +1357,92 @@ class _ImageCardState extends State<_ImageCard> {
               ),
             ]),
           ),
+      ]),
+    );
+  }
+}
+
+/// Офисный документ, собранный скиллом (Word/Excel/PowerPoint/PDF): скачать или отправить
+class _DocCard extends StatefulWidget {
+  const _DocCard({required this.seg});
+  final DocSeg seg;
+
+  @override
+  State<_DocCard> createState() => _DocCardState();
+}
+
+class _DocCardState extends State<_DocCard> {
+  bool _busy = false;
+
+  static (String, IconData, List<Color>) _look(String ext) => switch (ext) {
+        'docx' => ('Word', Icons.description_rounded, const [Color(0xFF2B6CEE), Color(0xFF5B9BFF)]),
+        'xlsx' => ('Excel', Icons.grid_on_rounded, const [Color(0xFF1E8E4E), Color(0xFF4CC17E)]),
+        'pptx' => ('PowerPoint', Icons.slideshow_rounded, const [Color(0xFFD24726), Color(0xFFFF8A5B)]),
+        _ => ('PDF', Icons.picture_as_pdf_rounded, const [Color(0xFFD93025), Color(0xFFFF6B5E)]),
+      };
+
+  Future<Uint8List?> _bytes() async {
+    final u = await supa.storage.from('outputs').createSignedUrl(widget.seg.path, 600);
+    final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 60));
+    return r.statusCode == 200 ? r.bodyBytes : null;
+  }
+
+  Future<void> _run(bool share) async {
+    if (_busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      final b = await _bytes();
+      if (b == null) throw Exception();
+      final name = widget.seg.name;
+      if (share) {
+        await shareBytes(name, b, docMime(widget.seg.ext));
+      } else {
+        final base = name.substring(0, name.length - widget.seg.ext.length - 1);
+        final saved = await saveBytes(base, widget.seg.ext, b, pdf: widget.seg.ext == 'pdf');
+        if (saved != null && saved.isNotEmpty) messenger.showSnackBar(SnackBar(content: Text(kIsWeb ? 'Скачал $name' : 'Сохранил $name 👌')));
+      }
+    } catch (_) {
+      messenger.showSnackBar(SnackBar(content: Text(share ? 'Не получилось отправить' : 'Не получилось сохранить')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    final (label, icon, colors) = _look(widget.seg.ext);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.all(12),
+      constraints: const BoxConstraints(maxWidth: 460),
+      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: colors.first.withValues(alpha: 0.45))),
+      child: Row(children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(gradient: LinearGradient(colors: colors), borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, color: Colors.white),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(widget.seg.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text('$label · готов', style: TextStyle(color: k.muted, fontSize: 12)),
+          ]),
+        ),
+        if (_busy)
+          const Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+        else ...[
+          IconButton(tooltip: 'Отправить', icon: const Icon(Icons.ios_share_rounded, size: 20), onPressed: () => _run(true)),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(44, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
+            onPressed: () => _run(false),
+            child: const Icon(Icons.download_rounded, size: 20),
+          ),
+        ],
       ]),
     );
   }

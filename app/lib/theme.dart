@@ -94,7 +94,7 @@ ThemeData buildTheme(Brightness b) {
       thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : null),
     ),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
-      TargetPlatform.android: CupertinoPageTransitionsBuilder(),
+      TargetPlatform.android: FastPageTransitionsBuilder(),
       TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
     }),
     inputDecorationTheme: InputDecorationTheme(
@@ -176,6 +176,29 @@ class IosTile extends StatelessWidget {
       title: Text(title, style: TextStyle(fontSize: 16, color: danger ? Colors.redAccent : null)),
       subtitle: subtitle == null ? null : Text(subtitle!, style: TextStyle(color: KColors.of(context).muted)),
       trailing: trailing ?? (onTap != null ? Icon(Icons.chevron_right, color: KColors.of(context).muted) : null),
+    );
+  }
+}
+
+
+/// Быстрый переход между экранами: новый экран почти сразу на месте,
+/// лёгкий сдвиг и проявление (основное движение — за первые ~120 мс).
+class FastPageTransitionsBuilder extends PageTransitionsBuilder {
+  const FastPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 220);
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation, Widget child) {
+    final a = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    return FadeTransition(
+      opacity: a,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0.06, 0), end: Offset.zero).animate(a),
+        child: child,
+      ),
     );
   }
 }

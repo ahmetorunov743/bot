@@ -28,6 +28,14 @@ class ImageSeg extends Segment {
   final String path;
 }
 
+/// Готовый офисный документ (Word/Excel/PowerPoint/PDF): путь в приватном бакете outputs
+class DocSeg extends Segment {
+  DocSeg(this.path, this.name);
+  final String path;
+  final String name;
+  String get ext => path.split('.').last;
+}
+
 class FileSeg extends Segment {
   FileSeg(this.name, this.content);
   final String name;
@@ -65,6 +73,7 @@ List<Segment> parseSegments(String s) {
 }
 
 final _imgLine = RegExp(r'^\[\[img:([\w\-]+/[\w\-]+\.(?:png|jpe?g|webp))\]\]$');
+final _docLine = RegExp(r'^\[\[doc:([\w\-]+/[\w\-]+\.(?:docx|xlsx|pptx|pdf))\|([^\]\|\n/\\]{1,90})\]\]$');
 
 void _addText(List<Segment> out, String t) {
   final buf = <String>[];
@@ -76,9 +85,13 @@ void _addText(List<Segment> out, String t) {
 
   for (final line in t.split('\n')) {
     final m = _imgLine.firstMatch(line.trim());
+    final d = _docLine.firstMatch(line.trim());
     if (m != null) {
       flush();
       out.add(ImageSeg(m.group(1)!));
+    } else if (d != null) {
+      flush();
+      out.add(DocSeg(d.group(1)!, d.group(2)!));
     } else {
       buf.add(line);
     }
@@ -132,7 +145,15 @@ List<TextPiece> splitLinks(String s) {
 }
 
 /// Ответ без служебных строк [[img:…]] — для копирования
-String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[img:[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
+String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[(img|doc):[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
+
+/// MIME для офисных документов
+String docMime(String ext) => switch (ext) {
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      _ => 'application/pdf',
+    };
 
 /// Текст для озвучки: без кода и файлов, без markdown-мусора и эмодзи
 String speakableText(String s) {

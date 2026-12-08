@@ -25,7 +25,7 @@
         radial-gradient(40vmax 40vmax at 80% 90%, rgba(255,90,54,.08), transparent 60%),
         var(--bg);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      color:var(--ink); transition: opacity .6s ease, transform .6s ease;
+      color:var(--ink); transition: opacity .25s ease, transform .25s ease;
     }
     #loader.out { opacity:0; transform:scale(1.04); pointer-events:none; }
     .orb { position:relative; width:132px; height:132px; }
@@ -88,7 +88,7 @@
       var l = document.getElementById('loader');
       if (!l) return;
       l.classList.add('out');
-      setTimeout(function () { l.remove(); }, 700);
+      setTimeout(function () { l.remove(); }, 300);
     });
   </script>
   <script src="flutter_bootstrap.js" async></script>

@@ -58,20 +58,23 @@ export const LIMIT_REPLY =
   "Брат, месячный запас токенов по подписке кончился 😅 Он обновится 1-го числа. Глянь расход в Настройки → Подписка.";
 
 // ---------- Поиск в интернете и картинки: суточные лимиты по тарифу ----------
-export type Feature = "search" | "image";
+export type Feature = "search" | "image" | "doc";
 export const FEATURE_DAILY: Record<Feature, Record<Plan, number>> = {
   search: { free: num("SEARCH_DAILY_FREE", 15), plus: num("SEARCH_DAILY_PLUS", 100), pro: num("SEARCH_DAILY_PRO", 300) },
   image: { free: num("IMAGE_DAILY_FREE", 3), plus: num("IMAGE_DAILY_PLUS", 20), pro: num("IMAGE_DAILY_PRO", 50) },
+  doc: { free: num("DOC_DAILY_FREE", 2), plus: num("DOC_DAILY_PLUS", 15), pro: num("DOC_DAILY_PRO", 40) },
 };
 // Предохранитель кошелька на весь сервис в сутки
 export const FEATURE_GLOBAL: Record<Feature, number> = {
   search: num("SEARCH_DAILY_GLOBAL", 2000),
   image: num("IMAGE_DAILY_GLOBAL", 300),
+  doc: num("DOC_DAILY_GLOBAL", 300),
 };
 // Сколько «токенов» месячного запаса съедает одна штука у платных
 export const FEATURE_TOKENS: Record<Feature, number> = {
   search: num("SEARCH_TOKENS", 2_000),
   image: num("IMAGE_TOKENS", 20_000),
+  doc: num("DOC_TOKENS", 30_000), // плюс реальные токены модели
 };
 
 /** Списывает одну штуку из суточного лимита. null — можно, строка — причина отказа. */

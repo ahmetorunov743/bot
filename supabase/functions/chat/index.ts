@@ -5,6 +5,7 @@ import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
 import { askOpenRouter, isOrChoice } from "./openrouter.ts";
+import { factsFor, learnFromSearches } from "./knowledge.ts";
 import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
 import { charge, LIMIT_REPLY, modelWeight, MONTH_TOKENS, monthUsed, type Plan, planOf } from "./plans.ts";
 
@@ -335,6 +336,9 @@ Deno.serve(withCors(async (req) => {
   let reply: string | null = null;
   const meter = noMeter();
   const images: string[] = []; // нарисованные картинки (пути в Storage)
+  const docs: { path: string; name: string }[] = []; // готовые документы (Word/Excel/PowerPoint/PDF)
+  // deno-lint-ignore no-explicit-any
+  const searches: any[] = []; // результаты поиска — из них фоном пополняем общую базу знаний
   try {
     // Платным по умолчанию — лучшая модель; «быстрая» по выбору юзера. Бесплатным — только быстрая.
     const smart = paid && profile.model_pref !== "fast";
@@ -345,8 +349,9 @@ Deno.serve(withCors(async (req) => {
     meter.fast = !smart;
     const maxReply = paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     const ghToken = await getUserToken(admin, userId).catch(() => null);
+    const known = await factsFor(admin, text).catch(() => "");
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "");
+      (ghToken ? GH_TOOLS_PROMPT : "") + known;
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -374,7 +379,7 @@ Deno.serve(withCors(async (req) => {
     };
     reply = await brain();
     // Модель может вызвать инструменты: GitHub (только чтение), поиск, калькулятор, рисование
-    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.tokens += t, images };
+    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.tokens += t, images, docs, searches };
     for (let i = 0; reply && i < MAX_TOOL_CALLS; i++) {
       const gh = ghToken ? parseToolCall(reply) : null;
       const bi = gh ? null : parseBuiltinCall(reply);
@@ -409,6 +414,7 @@ Deno.serve(withCors(async (req) => {
   if (!reply) reply = "Не, брат, в это я не впрягаюсь. Давай о чём-нибудь другом.";
   // Картинки — служебной строкой, приложение покажет их под ответом
   if (images.length) reply += "\n\n" + images.map((p) => `[[img:${p}]]`).join("\n");
+  if (docs.length) reply += "\n\n" + docs.map((d) => `[[doc:${d.path}|${d.name}]]`).join("\n");
   if (paid) {
     await charge(admin, userId, meter.tokens);
     monthTokens += meter.tokens;
@@ -448,6 +454,14 @@ Deno.serve(withCors(async (req) => {
       .catch((e) => console.error("title error", String(e).slice(0, 200)));
     // @ts-ignore EdgeRuntime есть в Supabase
     EdgeRuntime.waitUntil(titleJob);
+  }
+
+  // 5b. Общая база знаний: факты из этого поиска (с источником) — фоном, юзер не ждёт
+  if (searches.length) {
+    const learn = learnFromSearches(admin, userId, searches, (sys, u) => ask(MODEL_FREE, sys, [{ role: "user", content: u }], 1200))
+      .catch((e) => console.error("learn error", String(e).slice(0, 200)));
+    // @ts-ignore EdgeRuntime есть в Supabase
+    EdgeRuntime.waitUntil(learn);
   }
 
   // 6. Раз в N сообщений обновляем память (не задерживая ответ)

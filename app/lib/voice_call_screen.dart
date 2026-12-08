@@ -11,7 +11,9 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'live_audio.dart';
 import 'main.dart';
+import 'sfx.dart';
 import 'theme.dart';
+import 'visuals.dart';
 
 /// Голосовой звонок корешу через Gemini Live.
 /// Ключ Gemini на телефон не попадает: сервер (voice-token) выдаёт одноразовый
@@ -39,8 +41,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   static const _maxCall = Duration(minutes: 9, seconds: 30); // соединение Live живёт ~10 минут
 
   final _recorder = AudioRecorder();
-  late final AnimationController _pulse =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))..repeat(reverse: true);
+  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
+    ..repeat(reverse: true);
 
   WebSocketChannel? _ws;
   StreamSubscription? _wsSub;
@@ -82,9 +84,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       allowed = await _recorder.hasPermission();
     } catch (_) {}
     if (!allowed) {
-      return _fail(kIsWeb
-          ? 'Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.'
-          : 'Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.');
+      return _fail(
+        kIsWeb
+            ? 'Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.'
+            : 'Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.',
+      );
     }
 
     // 2. Токен у нашего сервера (тут же проверяются лимиты)
@@ -112,9 +116,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       await ws.ready.timeout(const Duration(seconds: 15));
       _wsSub = ws.stream.listen(_onServer, onDone: _onWsClosed, onError: (_) => _onWsClosed());
       // Конфиг (модель, голос, промпт) уже зашит в токен — сервер Google берёт его оттуда
-      ws.sink.add(jsonEncode({
-        'setup': {'model': 'models/${t['model']}'}
-      }));
+      ws.sink.add(
+        jsonEncode({
+          'setup': {'model': 'models/${t['model']}'},
+        }),
+      );
     } catch (_) {
       return _fail('Не получилось соединиться с голосом 😕 Проверь интернет и попробуй ещё раз.');
     }
@@ -148,19 +154,21 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     await _audio.init();
 
     // Микрофон: 16 кГц PCM16 моно, с шумо- и эхоподавлением (иначе кореш слышит сам себя)
-    final stream = await _recorder.startStream(const RecordConfig(
-      encoder: AudioEncoder.pcm16bits,
-      sampleRate: 16000,
-      numChannels: 1,
-      echoCancel: true,
-      noiseSuppress: true,
-      autoGain: true,
-      androidConfig: AndroidRecordConfig(
-        audioSource: AndroidAudioSource.voiceCommunication,
-        audioManagerMode: AudioManagerMode.modeInCommunication,
-        speakerphone: true,
+    final stream = await _recorder.startStream(
+      const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+        echoCancel: true,
+        noiseSuppress: true,
+        autoGain: true,
+        androidConfig: AndroidRecordConfig(
+          audioSource: AndroidAudioSource.voiceCommunication,
+          audioManagerMode: AudioManagerMode.modeInCommunication,
+          speakerphone: true,
+        ),
       ),
-    ));
+    );
     _micSub = stream.listen(_onMic);
     // Кореш первым не начинает: ждёт, пока заговоришь ты
   }
@@ -171,8 +179,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (_muted || _closing || _endPending || chunk.isEmpty) return;
     _send({
       'realtimeInput': {
-        'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}
-      }
+        'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'},
+      },
     });
     // Уровень громкости для анимации
     final bd = ByteData.sublistView(chunk);
@@ -278,7 +286,10 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       });
       if (name == 'end_call') end = true;
     }
-    if (responses.isNotEmpty) _send({'toolResponse': {'functionResponses': responses}});
+    if (responses.isNotEmpty)
+      _send({
+        'toolResponse': {'functionResponses': responses},
+      });
     if (end && !_endPending) {
       _endPending = true;
       final since = DateTime.now();
@@ -333,6 +344,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       await _recorder.stop();
     } catch (_) {}
     await _audio.dispose();
+    Sfx.callEnd();
     await _wsSub?.cancel();
     try {
       await _ws?.sink.close();
@@ -349,12 +361,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
         .toList();
     if (_callId == null) return; // сохраняем даже пустой звонок: сервер так считает его длительность
     try {
-      final res = await supa.functions.invoke('voice-token', body: {
-        'action': 'save',
-        'call_id': _callId,
-        'conversation_id': _convId,
-        'turns': turns,
-      }).timeout(const Duration(seconds: 20));
+      final res = await supa.functions
+          .invoke('voice-token', body: {'action': 'save', 'call_id': _callId, 'conversation_id': _convId, 'turns': turns})
+          .timeout(const Duration(seconds: 20));
       final id = (res.data as Map?)?['conversation_id'];
       if (id is String) _convId = id;
     } catch (_) {
@@ -400,78 +409,103 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       },
       child: Scaffold(
         backgroundColor: const Color(0xFF0B0B0D),
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-            child: Column(children: [
-              const Text('Кореш с района', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Text(ended ? 'звонок завершён' : _time, style: const TextStyle(color: Colors.white54)),
-              const Spacer(),
-              AnimatedBuilder(
-                animation: _pulse,
-                builder: (_, __) {
-                  final base = ended ? 0.0 : (speaking ? 0.18 : 0.06 + _level * 0.5);
-                  final scale = 1 + base * (0.6 + 0.4 * _pulse.value);
-                  return Stack(alignment: Alignment.center, children: [
-                    Transform.scale(
-                      scale: scale * 1.25,
-                      child: Container(
-                        width: 170,
-                        height: 170,
-                        decoration: BoxDecoration(shape: BoxShape.circle, color: kAccent.withValues(alpha: ended ? 0.05 : 0.15)),
-                      ),
-                    ),
-                    Transform.scale(
-                      scale: scale,
-                      child: Container(
-                        width: 150,
-                        height: 150,
-                        decoration: const BoxDecoration(shape: BoxShape.circle, color: kAccent),
-                        alignment: Alignment.center,
-                        child: const Text('🤙', style: TextStyle(fontSize: 64)),
-                      ),
-                    ),
-                  ]);
-                },
+        body: Stack(
+          children: [
+            // Северное сияние: когда Кореш говорит — разгорается, когда слушает — тлеет
+            Positioned.fill(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: ended ? 0.0 : (speaking ? 1.0 : (_phase == _Phase.connecting ? 0.25 : 0.3 + _level * 0.8))),
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOut,
+                builder: (_, v, __) => v < 0.01 ? const SizedBox.shrink() : Theme(data: ThemeData(brightness: Brightness.dark), child: Aurora(intensity: v)),
               ),
-              const SizedBox(height: 32),
-              Text(_error ?? _status,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 16, color: _error != null ? Colors.orangeAccent : Colors.white70)),
-              if (_phase == _Phase.connecting) ...[
-                const SizedBox(height: 16),
-                const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-              ],
-              const Spacer(),
-              if (!ended)
-                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                  _RoundButton(
-                    icon: _muted ? Icons.mic_off : Icons.mic,
-                    label: _muted ? 'Включить' : 'Замьютить',
-                    color: _muted ? Colors.white : Colors.white24,
-                    iconColor: _muted ? Colors.black : Colors.white,
-                    onTap: () {
-                      setState(() => _muted = !_muted);
-                      // Сообщаем, что поток с микрофона на паузе, чтобы кореш не ждал продолжения
-                      if (_muted) _send({'realtimeInput': {'audioStreamEnd': true}});
-                    },
-                  ),
-                  _RoundButton(
-                    icon: Icons.call_end,
-                    label: 'Завершить',
-                    color: Colors.redAccent,
-                    iconColor: Colors.white,
-                    onTap: () => _hangUp(),
-                  ),
-                ])
-              else
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(_convId),
-                  child: const Text('Вернуться в чат'),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                child: Column(
+                  children: [
+                    const Text('Кореш с района', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 6),
+                    Text(ended ? 'звонок завершён' : _time, style: const TextStyle(color: Colors.white54)),
+                    const Spacer(),
+                    AnimatedBuilder(
+                      animation: _pulse,
+                      builder: (_, __) {
+                        final base = ended ? 0.0 : (speaking ? 0.18 : 0.06 + _level * 0.5);
+                        final scale = 1 + base * (0.6 + 0.4 * _pulse.value);
+                        return Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Transform.scale(
+                              scale: scale * 1.3,
+                              child: Container(
+                                width: 170,
+                                height: 170,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: RadialGradient(
+                                    colors: [
+                                      kAccent.withValues(alpha: ended ? 0.04 : (speaking ? 0.35 : 0.16)),
+                                      kAccent.withValues(alpha: 0),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Transform.scale(
+                              scale: scale,
+                              child: const KoreshOrb(size: 160, bg: Color(0xFF0B0B0D)),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 32),
+                    Text(
+                      _error ?? _status,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 16, color: _error != null ? Colors.orangeAccent : Colors.white70),
+                    ),
+                    if (_phase == _Phase.connecting) ...[
+                      const SizedBox(height: 16),
+                      const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                    ],
+                    const Spacer(),
+                    if (!ended)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _RoundButton(
+                            icon: _muted ? Icons.mic_off : Icons.mic,
+                            label: _muted ? 'Включить' : 'Замьютить',
+                            color: _muted ? Colors.white : Colors.white24,
+                            iconColor: _muted ? Colors.black : Colors.white,
+                            onTap: () {
+                              setState(() => _muted = !_muted);
+                              // Сообщаем, что поток с микрофона на паузе, чтобы кореш не ждал продолжения
+                              if (_muted)
+                                _send({
+                                  'realtimeInput': {'audioStreamEnd': true},
+                                });
+                            },
+                          ),
+                          _RoundButton(
+                            icon: Icons.call_end,
+                            label: 'Завершить',
+                            color: Colors.redAccent,
+                            iconColor: Colors.white,
+                            onTap: () => _hangUp(),
+                          ),
+                        ],
+                      )
+                    else
+                      FilledButton(onPressed: () => Navigator.of(context).pop(_convId), child: const Text('Вернуться в чат')),
+                  ],
                 ),
-            ]),
-          ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -488,18 +522,21 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Material(
-        color: color,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(width: 72, height: 72, child: Icon(icon, color: iconColor, size: 32)),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          color: color,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(width: 72, height: 72, child: Icon(icon, color: iconColor, size: 32)),
+          ),
         ),
-      ),
-      const SizedBox(height: 8),
-      Text(label, style: const TextStyle(color: Colors.white70)),
-    ]);
+        const SizedBox(height: 8),
+        Text(label, style: const TextStyle(color: Colors.white70)),
+      ],
+    );
   }
 }
