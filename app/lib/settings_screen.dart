@@ -175,20 +175,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: Text('На Free доступна только быстрая модель. Умная — в Plus и Pro.'),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: SizedBox(
-        width: double.infinity,
-        child: SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'best', label: Text('Лучшая'), icon: Icon(Icons.auto_awesome)),
-            ButtonSegment(value: 'fast', label: Text('Быстрая'), icon: Icon(Icons.bolt)),
-          ],
-          selected: {_modelPref},
-          onSelectionChanged: (x) => _setModel(x.first),
+    const opts = [
+      ('best', 'Кореш (Claude) — лучшая', 'Умный и надёжный, по умолчанию', Icons.auto_awesome),
+      ('fast', 'Кореш — быстрая', 'Отвечает шустрее, тратит меньше', Icons.bolt),
+      ('gpt', 'GPT', 'OpenAI', Icons.psychology),
+      ('grok', 'Grok', 'xAI', Icons.rocket_launch),
+      ('deepseek', 'DeepSeek', 'Сильный в коде и математике, дешёвый', Icons.calculate),
+      ('nova', 'Amazon Nova', 'Amazon', Icons.cloud),
+      ('nemotron', 'NVIDIA Nemotron', 'NVIDIA', Icons.memory),
+      ('qwen', 'Qwen', 'Alibaba', Icons.translate),
+      ('kimi', 'Kimi', 'Moonshot AI', Icons.nights_stay),
+    ];
+    return Column(
+      children: [
+        for (final o in opts)
+          ListTile(
+            leading: Icon(o.$4),
+            title: Text(o.$2),
+            subtitle: Text(o.$3),
+            trailing: _modelPref == o.$1 ? const Icon(Icons.check_circle) : null,
+            selected: _modelPref == o.$1,
+            onTap: () => _setModel(o.$1),
+          ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text(
+            'Другие модели работают через OpenRouter. Характер Кореша тот же. Если модель недоступна — ответит Claude.',
+            style: TextStyle(fontSize: 12),
+          ),
         ),
-      ),
+      ],
     );
   }
 
