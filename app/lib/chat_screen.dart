@@ -14,6 +14,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'attachments.dart';
 import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
@@ -85,6 +86,8 @@ class _ChatScreenState extends State<ChatScreen> {
   int _sendRun = 0;
   ChatMsg? _pendingMsg;
   String _pendingText = '';
+  final _atts = <PendingAtt>[]; // выбранные, ещё не отправленные вложения
+  List<PendingAtt> _pendingAtts = const [];
   int? _left;
   String? _speakingKey; // что сейчас озвучивается
   String _name = '';
@@ -241,9 +244,17 @@ class _ChatScreenState extends State<ChatScreen> {
       _stt.stop().catchError((_) {});
     }
     final text = (override ?? _input.text).trim();
-    if (text.isEmpty || _typing) return;
+    if (_typing) return;
+    if (_atts.any((a) => !a.ready && !a.failed)) {
+      _snack('Секунду, файлы ещё грузятся ⏳');
+      return;
+    }
+    final sentAtts = _atts.where((a) => a.ready && !a.failed).toList();
+    if (text.isEmpty && sentAtts.isEmpty) return;
     _input.clear();
-    final mine = ChatMsg(role: 'user', content: text);
+    _atts.clear();
+    final mine = ChatMsg(role: 'user', content: [text, ...sentAtts.map(attMarker)].where((x) => x.isNotEmpty).join('\n\n'));
+    _pendingAtts = sentAtts;
     final run = ++_sendRun;
     final convAtSend = _convId;
     _pendingMsg = mine;
@@ -256,7 +267,11 @@ class _ChatScreenState extends State<ChatScreen> {
     bool alive() => mounted && run == _sendRun;
 
     try {
-      final res = await supa.functions.invoke('chat', body: {'message': text, 'conversation_id': convAtSend}).timeout(const Duration(seconds: 120));
+      final res = await supa.functions.invoke('chat', body: {
+        'message': text,
+        'conversation_id': convAtSend,
+        if (sentAtts.isNotEmpty) 'attachments': [for (final a in sentAtts) {'path': a.path, 'name': a.name}],
+      }).timeout(const Duration(seconds: 120));
       final data = res.data as Map<String, dynamic>;
       if (!alive()) {
         // Юзер нажал «стоп»: ответ не показываем и стираем пару из истории
@@ -306,6 +321,8 @@ class _ChatScreenState extends State<ChatScreen> {
         _input.text = _pendingText;
         _input.selection = TextSelection.collapsed(offset: _input.text.length);
       }
+      // Вложения возвращаются в полоску — можно отправить заново
+      if (_atts.isEmpty) _atts.addAll(_pendingAtts);
     });
   }
 
@@ -528,30 +545,20 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _soon(String what) => _snack('$what — скоро будет 🔜');
 
-  void _attach() {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final (icon, label) in [
-            (Icons.photo_outlined, 'Фото'),
-            (Icons.videocam_outlined, 'Видео'),
-            (Icons.insert_drive_file_outlined, 'Файл'),
-          ])
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              trailing: Text('скоро', style: TextStyle(color: KColors.of(ctx).muted)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _soon('Отправка: $label');
-              },
-            ),
-          const SizedBox(height: 8),
-        ]),
-      ),
-    );
+  Future<void> _attach() async {
+    final room = kMaxAttachments - _atts.length;
+    if (room <= 0) {
+      _snack('За раз — до $kMaxAttachments файлов, брат');
+      return;
+    }
+    final picked = await pickAttachments(context, room: room, onError: _snack);
+    if (picked.isEmpty || !mounted) return;
+    setState(() => _atts.addAll(picked));
+    for (final a in picked) {
+      uploadAtt(a).catchError((_) => a.failed = true).whenComplete(() {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
   Future<void> _rename(Conv c) async {
@@ -726,7 +733,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _composer() {
     final k = KColors.of(context);
-    final hasText = _input.text.trim().isNotEmpty;
+    final hasText = _input.text.trim().isNotEmpty || _atts.isNotEmpty;
     Widget right;
     if (_listening) {
       // Идёт запись: стоп (текст остаётся для правки) и отправить
@@ -758,6 +765,15 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_atts.isNotEmpty && !_listening)
+            PendingStrip(
+              items: _atts,
+              onRemove: (a) {
+                setState(() => _atts.remove(a));
+                // Убрали до отправки — стираем и из хранилища
+                if (a.path != null) supa.storage.from('uploads').remove([a.path!]).catchError((_) => <FileObject>[]);
+              },
+            ),
           if (_listening)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -842,7 +858,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         if (i == _msgs.length) return const _TypingBubble();
                         final m = _msgs[i];
                         return m.role == 'user'
-                            ? _UserBubble(msg: m, onCopy: () => _copy(m.content))
+                            ? _UserBubble(msg: m, onCopy: () => _copy(splitUserMessage(m.content).$1))
                             : _BotMessage(
                                 msg: m,
                                 index: i,
@@ -941,16 +957,24 @@ class _UserBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final k = KColors.of(context);
+    final (text, atts) = splitUserMessage(msg.content);
     return Align(
       alignment: Alignment.centerRight,
       child: GestureDetector(
         onLongPress: onCopy,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: BoxConstraints(maxWidth: math.min(560, MediaQuery.of(context).size.width * 0.8)),
-          decoration: BoxDecoration(color: k.myBubble, borderRadius: BorderRadius.circular(20)),
-          child: SelectableText(msg.content, style: TextStyle(fontSize: 16, height: 1.35, color: k.onMyBubble)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (atts.isNotEmpty) SentAttachments(items: atts),
+            if (atts.isNotEmpty && text.isNotEmpty) const SizedBox(height: 6),
+            if (text.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                constraints: BoxConstraints(maxWidth: math.min(560, MediaQuery.of(context).size.width * 0.8)),
+                decoration: BoxDecoration(color: k.myBubble, borderRadius: BorderRadius.circular(20)),
+                child: SelectableText(text, style: TextStyle(fontSize: 16, height: 1.35, color: k.onMyBubble)),
+              ),
+          ]),
         ),
       ),
     );

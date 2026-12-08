@@ -5,6 +5,7 @@ import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
 import { askOpenRouter, isOrChoice } from "./openrouter.ts";
+import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
 import { charge, LIMIT_REPLY, modelWeight, MONTH_TOKENS, monthUsed, type Plan, planOf } from "./plans.ts";
 
 // Бесплатным — дешёвая модель, премиуму — умная
@@ -50,6 +51,14 @@ const json = (body: unknown, status = 200) =>
   });
 
 type Msg = { role: "user" | "assistant"; content: string };
+// Текущее сообщение может нести фото/PDF блоками (только для Claude)
+type CMsg = { role: "user" | "assistant"; content: string | Block[] };
+// Для моделей без картинок: блоки -> текст
+const flat = (ms: CMsg[]): Msg[] => ms.map((m) => ({
+  role: m.role,
+  // deno-lint-ignore no-explicit-any
+  content: typeof m.content === "string" ? m.content : m.content.map((b: any) => b.type === "text" ? b.text : b.type === "image" ? "[фото]" : "[PDF]").join("\n"),
+}));
 // Счётчик расхода за один запрос (токены уже с множителем цены модели)
 type Meter = { tokens: number; effort: "low" | "medium"; fast?: boolean };
 const noMeter = (): Meter => ({ tokens: 0, effort: "low", fast: true });
@@ -158,10 +167,10 @@ async function askGroq(system: string, messages: Msg[], maxTokens: number, meter
 }
 
 // Модель: low effort для лёгкого чата; при отказе — серверный фолбэк
-async function ask(model: string, system: string, messages: Msg[], maxTokens: number, meter: Meter = noMeter()) {
+async function ask(model: string, system: string, messages: CMsg[], maxTokens: number, meter: Meter = noMeter()) {
   if (!anthropic) {
-    if (GROQ_KEY) return askGroq(system, messages, maxTokens, meter);
-    if (GEMINI_KEY) return askGemini(system, messages, maxTokens, meter);
+    if (GROQ_KEY) return askGroq(system, flat(messages), maxTokens, meter);
+    if (GEMINI_KEY) return askGemini(system, flat(messages), maxTokens, meter);
     throw new Error("no AI key is set");
   }
   // deno-lint-ignore no-explicit-any
@@ -246,12 +255,15 @@ Deno.serve(withCors(async (req) => {
 
   let text = "";
   let convId: string | null = null;
+  let atts: ReturnType<typeof parseAttachments> = [];
   try {
     const body = await req.json();
-    text = String(body.message ?? "").trim();
+    // Служебные строки вложений вручную вписать нельзя — их ставит только сервер
+    text = stripMarkers(String(body.message ?? "")).trim();
     if (typeof body.conversation_id === "string" && UUID_RE.test(body.conversation_id)) convId = body.conversation_id;
+    atts = parseAttachments(body.attachments, userId);
   } catch { /* пусто */ }
-  if (!text) return json({ error: "empty" }, 400);
+  if (!text && !atts.length) return json({ error: "empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) {
     return json({ error: "too_long", reply: `Брат, это простыня 😅 Давай покороче, до ${MAX_INPUT_CHARS} символов.` }, 413);
   }
@@ -311,7 +323,7 @@ Deno.serve(withCors(async (req) => {
       .order("created_at", { ascending: false })
       .limit(HISTORY_SIZE)
     : { data: [] as Msg[] };
-  const history: Msg[] = (rows ?? []).reverse();
+  const history: Msg[] = (rows ?? []).reverse().map((m: Msg) => ({ role: m.role, content: markersToText(m.content) }));
   const isFirst = history.length === 0;
   // Обрезаем старое, если история слишком длинная
   let total = history.reduce((n, m) => n + m.content.length, 0);
@@ -335,13 +347,24 @@ Deno.serve(withCors(async (req) => {
     const ghToken = await getUserToken(admin, userId).catch(() => null);
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + toolsPrompt() +
       (ghToken ? GH_TOOLS_PROMPT : "");
-    const convo: Msg[] = [...history, { role: "user", content: text }];
-    // Выбрана модель через OpenRouter (GPT, Grok, Nova, NVIDIA…) — если она упала, отвечает Claude
-    let orFamily: string | null = smart && isOrChoice(profile.model_pref) ? profile.model_pref : null;
+    // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
+    const asked = text || "Глянь, что я прислал.";
+    let userContent: string | Block[] = asked;
+    let needsClaude = false;
+    if (atts.length) {
+      const got = await loadAttachments(admin, atts, paid, (t) => meter.tokens += t);
+      const full = [got.text, asked].filter(Boolean).join("\n\n");
+      needsClaude = got.needsClaude;
+      userContent = got.needsClaude ? [...got.blocks, { type: "text", text: full }] : full;
+    }
+    const convo: CMsg[] = [...history, { role: "user", content: userContent }];
+    // Выбрана модель через OpenRouter (GPT, Grok, Nova, NVIDIA…) — если она упала, отвечает Claude.
+    // Фото и PDF разбирает только Claude.
+    let orFamily: string | null = smart && !needsClaude && isOrChoice(profile.model_pref) ? profile.model_pref : null;
     const brain = async (): Promise<string | null> => {
       if (orFamily) {
         try {
-          return await askOpenRouter(orFamily, system, convo, maxReply, meter);
+          return await askOpenRouter(orFamily, system, flat(convo), maxReply, meter);
         } catch (e) {
           console.error("openrouter failed, fallback to claude:", String(e).slice(0, 300));
           orFamily = null;
@@ -391,7 +414,9 @@ Deno.serve(withCors(async (req) => {
     monthTokens += meter.tokens;
   }
 
-  // Сохраняем пару только после успешного ответа, чтобы история не ломалась
+  // Сохраняем пару только после успешного ответа, чтобы история не ломалась.
+  // Вложения — служебными строками, приложение покажет превью
+  const savedText = [text, ...atts.map(marker)].filter(Boolean).join("\n\n");
   if (!conv) {
     const { data, error } = await admin.from("conversations").insert({ user_id: userId }).select("id, title").single();
     if (error || !data) {
@@ -402,7 +427,7 @@ Deno.serve(withCors(async (req) => {
   }
   const { data: savedUser } = await admin
     .from("messages")
-    .insert({ user_id: userId, conversation_id: conv.id, role: "user", content: text })
+    .insert({ user_id: userId, conversation_id: conv.id, role: "user", content: savedText })
     .select("id")
     .single();
   const { data: savedBot } = await admin
@@ -416,7 +441,7 @@ Deno.serve(withCors(async (req) => {
   // Заголовок чата после первого ответа (в фоне, юзер не ждёт)
   if (isFirst && conv.title === "Новый чат") {
     const convRef = conv.id;
-    const titleJob = makeTitle(text, reply)
+    const titleJob = makeTitle(text || atts.map((a) => a.name).join(", "), reply)
       .then(async (title) => {
         if (title) await admin.from("conversations").update({ title }).eq("id", convRef).eq("title", "Новый чат");
       })
@@ -427,7 +452,7 @@ Deno.serve(withCors(async (req) => {
 
   // 6. Раз в N сообщений обновляем память (не задерживая ответ)
   if (used % FACTS_EVERY === 0) {
-    const recent = [...history.slice(-20), { role: "user", content: text }, { role: "assistant", content: reply }]
+    const recent = [...history.slice(-20), { role: "user", content: markersToText(savedText) }, { role: "assistant", content: reply }]
       .map((m) => `${m.role === "user" ? "Он" : "Кореш"}: ${m.content}`)
       .join("\n");
     const job = ask(MODEL_FREE, FACTS_PROMPT, [{
