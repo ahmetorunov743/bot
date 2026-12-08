@@ -50,6 +50,21 @@ Deno.serve(withCors(async (req) => {
   // Отзываем доступ к GitHub, пока токен ещё есть
   const gh = await getUserToken(admin, uid, false).catch(() => null);
   if (gh) await revokeToken(gh);
+  // Картинки в Storage каскадом не удаляются — чистим папку images/{uid}/ сами
+  const bucket = admin.storage.from("images");
+  for (let i = 0; i < 50; i++) {
+    const { data: files, error: lsErr } = await bucket.list(uid, { limit: 1000 });
+    if (lsErr) {
+      console.error("list images failed", lsErr.message);
+      return json({ error: "delete" }, 500);
+    }
+    if (!files?.length) break;
+    const { error: rmErr } = await bucket.remove(files.map((f) => `${uid}/${f.name}`));
+    if (rmErr) {
+      console.error("remove images failed", rmErr.message);
+      return json({ error: "delete" }, 500);
+    }
+  }
   // Все таблицы ссылаются на auth.users с on delete cascade — удалится всё
   const { error: delErr } = await admin.auth.admin.deleteUser(uid);
   if (delErr) {

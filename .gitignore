@@ -7,3 +7,8 @@
 **/.idea/
 *.iml
 **/local.properties
+# Ключи подписи Android — никогда в git
+**/key.properties
+*.jks
+*.keystore
+_play_keys/
