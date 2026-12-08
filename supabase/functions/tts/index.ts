@@ -2,14 +2,40 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { charge, MONTH_TOKENS, monthUsed, planOf, TTS_TOKENS_PER_CHUNK } from "./plans.ts";
 
-// Живая озвучка ответов Кореша нейросетью Gemini TTS: с интонацией, эмоциями и паузами,
-// а не «робот из навигатора». Ключ Gemini остаётся на сервере, клиент получает только звук.
+// Живая озвучка ответов Кореша: основной голос — ElevenLabs (интонация, паузы, эмоции),
+// запасной — Gemini TTS. Ключи остаются на сервере, клиент получает только звук (PCM16 моно).
 
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
+const ELEVEN_KEY = Deno.env.get("ELEVENLABS_API_KEY");
+// docs: elevenlabs.io/docs/api-reference/text-to-speech — multilingual v2 хорошо говорит по-русски
+const ELEVEN_MODEL = Deno.env.get("ELEVEN_MODEL") ?? "eleven_multilingual_v2";
+// Четыре голоса на выбор: мужской/женский, низкий/высокий (можно заменить через env ELEVEN_VOICES='{"m_low":"id",...}')
+type VoiceKey = "m_low" | "m_high" | "f_low" | "f_high";
+const ELEVEN_VOICES: Record<VoiceKey, string> = {
+  m_low: "nPczCjzI2devNBz1zQrb", // Brian — низкий, бархатный
+  m_high: "TX3LPaxmHKxFdv7VOQHJ", // Liam — молодой, звонкий
+  f_low: "EXAVITQu4vr4xnSDxMaL", // Sarah — спокойный, взрослый
+  f_high: "cgSgspJ2msm6clMCkdW9", // Jessica — яркий, живой
+  ...(() => {
+    try {
+      return JSON.parse(Deno.env.get("ELEVEN_VOICES") ?? "{}");
+    } catch {
+      return {};
+    }
+  })(),
+};
+// Те же голоса для запасного Gemini TTS
+const GEMINI_VOICES: Record<VoiceKey, string> = { m_low: "Orus", m_high: "Puck", f_low: "Kore", f_high: "Leda" };
+const VOICE_KEYS = Object.keys(GEMINI_VOICES) as VoiceKey[];
+const SAMPLES: Record<VoiceKey, string> = {
+  m_low: "Здорово, брат! Это я, твой кореш. Голос пониже, поспокойнее — как тебе?",
+  m_high: "Йо, братан! Это я, твой кореш. Голос помоложе и пободрее — норм?",
+  f_low: "Привет! Это я, твой кореш. Голос спокойный и уверенный — нравится?",
+  f_high: "Приветик! Это я, твой кореш. Голос звонкий и весёлый — как тебе?",
+};
 // Модели по очереди (docs: ai.google.dev/gemini-api/docs/speech-generation)
 const TTS_MODELS = (Deno.env.get("TTS_MODEL") ?? "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts")
   .split(",").map((m) => m.trim()).filter(Boolean);
-const TTS_VOICE = Deno.env.get("TTS_VOICE") ?? "Orus"; // мужской, тот же, что в звонке
 const FREE_TTS_DAILY = Number(Deno.env.get("FREE_TTS_DAILY") ?? "80");
 const PREMIUM_TTS_DAILY = Number(Deno.env.get("PREMIUM_TTS_DAILY") ?? "800");
 const GLOBAL_TTS_DAILY = Number(Deno.env.get("GLOBAL_TTS_DAILY") ?? "5000");
@@ -22,7 +48,7 @@ const json = (body: unknown, status = 200) =>
 
 // Режиссёрская подсказка: КАК читать. Сам текст идёт отдельным блоком и только озвучивается.
 const DIRECTION =
-  "Озвучь реплику ниже по-русски голосом молодого парня — близкого друга, который вживую болтает с корешем. " +
+  "Озвучь реплику ниже по-русски живым голосом близкого друга, который вживую болтает с корешем. " +
   "Говори естественно и тепло, как в жизни, а не как диктор: живая интонация, эмоции по смыслу " +
   "(радость, удивление, ирония, сочувствие, азарт), естественные паузы и ударения, лёгкая улыбка в голосе там, где шутка. " +
   "Если реплика серьёзная или грустная — говори спокойно и бережно. " +
@@ -54,7 +80,34 @@ function withCors(handler: (req: Request) => Promise<Response>) {
   };
 }
 
-async function synth(model: string, text: string): Promise<{ audio: string; rate: number }> {
+const b64 = (u: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+async function eleven(text: string, voice: VoiceKey): Promise<{ audio: string; rate: number }> {
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(ELEVEN_VOICES[voice])}?output_format=pcm_24000`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "xi-api-key": ELEVEN_KEY! },
+      signal: AbortSignal.timeout(40_000),
+      body: JSON.stringify({
+        text,
+        model_id: ELEVEN_MODEL,
+        language_code: ELEVEN_MODEL.includes("multilingual_v2") ? undefined : "ru",
+        voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`tts ${res.status}: eleven ${(await res.text()).slice(0, 300)}`);
+  const pcm = new Uint8Array(await res.arrayBuffer());
+  if (pcm.length < 100) throw new Error("tts 502: eleven empty");
+  return { audio: b64(pcm), rate: 24000 };
+}
+
+async function synth(model: string, text: string, voice: VoiceKey): Promise<{ audio: string; rate: number }> {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY! },
@@ -63,7 +116,7 @@ async function synth(model: string, text: string): Promise<{ audio: string; rate
       contents: [{ parts: [{ text: `${DIRECTION}\n\nРеплика:\n${text}` }] }],
       generationConfig: {
         responseModalities: ["AUDIO"],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: TTS_VOICE } } },
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_VOICES[voice] } } },
       },
     }),
   });
@@ -78,7 +131,7 @@ async function synth(model: string, text: string): Promise<{ audio: string; rate
 
 Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
-  if (!GEMINI_KEY) return json({ error: "config" }, 503);
+  if (!GEMINI_KEY && !ELEVEN_KEY) return json({ error: "config" }, 503);
 
   const token = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
   const { data: auth, error: authErr } = await admin.auth.getUser(token);
@@ -88,15 +141,22 @@ Deno.serve(withCors(async (req) => {
   const userId = auth.user.id;
 
   let text = "";
+  let asked: VoiceKey | null = null;
   try {
     const body = await req.json();
-    text = String(body.text ?? "").replace(/\s+/g, " ").trim();
+    // Образец голоса для настроек: текст фиксированный, свой текст тут не принимаем
+    if (body.sample && VOICE_KEYS.includes(body.sample)) {
+      asked = body.sample;
+      text = SAMPLES[asked!];
+    } else {
+      text = String(body.text ?? "").replace(/\s+/g, " ").trim();
+    }
   } catch { /* пусто */ }
   if (!text) return json({ error: "empty" }, 400);
   if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS);
 
   // Лимит озвучки отдельно от сообщений: свой на юзера и общий на весь сервис
-  const { data: profile } = await admin.from("profiles").select("is_premium, plan, plan_until, banned").eq("id", userId).maybeSingle();
+  const { data: profile } = await admin.from("profiles").select("is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (profile?.banned) return json({ error: "banned" }, 403);
   const plan = planOf(profile);
   const paid = plan !== "free";
@@ -113,10 +173,21 @@ Deno.serve(withCors(async (req) => {
   if (!paid && global_count > GLOBAL_TTS_DAILY) return json({ error: "global_limit" }, 503);
   if (!paid && user_count > (profile?.is_premium ? PREMIUM_TTS_DAILY : FREE_TTS_DAILY)) return json({ error: "limit" }, 429);
 
+  const voice: VoiceKey = asked ?? (VOICE_KEYS.includes(profile?.voice) ? profile!.voice : "m_low");
   let lastErr = "";
-  for (const model of TTS_MODELS) {
+  if (ELEVEN_KEY) {
     try {
-      const out = await synth(model, text);
+      const out = await eleven(text, voice);
+      if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
+      return json(out);
+    } catch (e) {
+      lastErr = (e as Error).message;
+      console.error("tts eleven:", lastErr.slice(0, 300)); // запас кончился или ключ кривой — пробуем Gemini
+    }
+  }
+  for (const model of GEMINI_KEY ? TTS_MODELS : []) {
+    try {
+      const out = await synth(model, text, voice);
       if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
       return json(out);
     } catch (e) {

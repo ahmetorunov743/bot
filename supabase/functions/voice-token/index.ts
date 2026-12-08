@@ -11,7 +11,8 @@ import { charge, MONTH_TOKENS, monthUsed, type Plan, planOf, VOICE_TOKENS_PER_MI
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
 // Актуальная модель Live с нативным аудио (docs: aistudio.google.com/docs/live-api)
 const VOICE_MODEL = Deno.env.get("VOICE_MODEL") ?? "gemini-4-live";
-const VOICE_NAME = Deno.env.get("VOICE_NAME") ?? "Orus";
+// Голос звонка по выбору юзера (profiles.voice): мужской/женский, низкий/высокий
+const LIVE_VOICES: Record<string, string> = { m_low: "Orus", m_high: "Puck", f_low: "Kore", f_high: "Leda" };
 const FREE_DAILY_LIMIT = Number(Deno.env.get("FREE_DAILY_LIMIT") ?? "30");
 const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
 const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
@@ -38,7 +39,10 @@ const VOICE_RULES = `
 - НЕ начинай разговор первым и НЕ здоровайся сам: молчи, пока кореш не заговорит.
 - Звонок — продолжение вашей переписки, а не новое знакомство. Если ниже есть история чата, не здоровайся
   заново и не спрашивай «как ты», будто вы давно не виделись. Ответь на то, что он сказал, и, если к месту,
-  сам вспомни последнюю тему (например: «Ну что, разобрался с тем, о чём писали, или ещё нет?»).`;
+  сам вспомни последнюю тему (например: «Ну что, разобрался с тем, о чём писали, или ещё нет?»).
+- Если кореш просит закончить звонок («отключайся», «клади трубку», «всё, пока», «давай, до связи») —
+  коротко попрощайся одной фразой («Давай, брат, пока-пока!», «До связи!», «Увидимся!») и сразу вызови функцию end_call.
+  Не вызывай end_call, если он просто сказал «пока» посреди мысли или прощается не с тобой.`;
 
 // CORS: только наш сайт на GitHub Pages (+ доп. из env ALLOWED_ORIGINS через запятую).
 // APK не шлёт Origin, ему CORS не нужен.
@@ -93,7 +97,7 @@ Deno.serve(withCors(async (req) => {
   if (body.action !== "token") return json({ error: "action" }, 400);
 
   // 1. Профиль и лимиты (те же счётчики, что у текста: звонок = 1 сообщение)
-  const { data: profile } = await admin.from("profiles").select("name, mat, facts, is_premium, plan, plan_until, banned").eq("id", userId).maybeSingle();
+  const { data: profile } = await admin.from("profiles").select("name, mat, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован. Вопросы — в техподдержку." }, 403);
   const plan: Plan = planOf(profile);
@@ -155,7 +159,11 @@ Deno.serve(withCors(async (req) => {
 
   // 4. Одноразовый токен с зашитым конфигом
   const now = Date.now();
-  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + VOICE_RULES + context;
+  // Женский голос — и говорит о себе в женском роде, чтобы не было «я сказал» женским голосом
+  const female = String(profile.voice ?? "").startsWith("f_")
+    ? "\n- Твой голос в этом звонке женский: говори о себе в женском роде («я сказала», «я рада»). Ты всё та же своя в доску, просто подруга с района."
+    : "";
+  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + VOICE_RULES + female + context;
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
@@ -170,10 +178,17 @@ Deno.serve(withCors(async (req) => {
           responseModalities: ["AUDIO"],
           speechConfig: {
             languageCode: "ru-RU",
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICE_NAME } },
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICES[profile.voice] ?? Deno.env.get("VOICE_NAME") ?? "Orus" } },
           },
         },
         systemInstruction: { parts: [{ text: system }] },
+        // Единственный инструмент звонка — положить трубку (приложение дождётся прощания и отключится)
+        tools: [{
+          functionDeclarations: [{
+            name: "end_call",
+            description: "Завершить звонок. Вызывай после короткого прощания, когда кореш просит отключиться.",
+          }],
+        }],
         realtimeInputConfig: { activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
         inputAudioTranscription: { languageCodes: ["ru-RU"] },
         outputAudioTranscription: {},

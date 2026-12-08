@@ -77,6 +77,8 @@ Deno.serve(withCors(async (req) => {
       admin.from("global_usage").select("count").eq("day", today).maybeSingle(),
       admin.from("reports").select("category").gt("created_at", since30).limit(5000),
     ]);
+    const { data: feat } = await admin.from("feature_global").select("feature, count").eq("day", today);
+    const has = (k: string) => Boolean(Deno.env.get(k));
     const byCategory: Record<string, number> = {};
     for (const r of recent.data ?? []) {
       const c = r.category ?? "other";
@@ -91,6 +93,13 @@ Deno.serve(withCors(async (req) => {
       reports_new: newReports.count ?? 0,
       messages_today: globalToday.data?.count ?? 0,
       reports_30d_by_category: byCategory,
+      searches_today: feat?.find((f) => f.feature === "search")?.count ?? 0,
+      images_today: feat?.find((f) => f.feature === "image")?.count ?? 0,
+      // Какие ключи вставлены (только да/нет — сами ключи никогда не отдаём)
+      services: {
+        claude: has("ANTHROPIC_API_KEY"), groq: has("GROQ_API_KEY"), gemini: has("GEMINI_API_KEY"),
+        elevenlabs: has("ELEVENLABS_API_KEY"), tavily: has("TAVILY_API_KEY"),
+      },
     });
   }
 

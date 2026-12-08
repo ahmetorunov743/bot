@@ -52,6 +52,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   String? _error;
   bool _muted = false;
   bool _closing = false;
+  bool _endPending = false; // кореш попрощался по команде «отключайся»
+  DateTime _lastAudioAt = DateTime(2000);
+  Timer? _endTimer;
   final _audio = LiveAudio();
   DateTime _lastLoud = DateTime(2000);
   bool _ducked = false;
@@ -165,7 +168,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   // ---------- аудио ----------
 
   void _onMic(Uint8List chunk) {
-    if (_muted || _closing || chunk.isEmpty) return;
+    if (_muted || _closing || _endPending || chunk.isEmpty) return;
     _send({
       'realtimeInput': {
         'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'}
@@ -195,6 +198,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
 
   void _playChunk(String b64) {
     if (_closing) return;
+    _lastAudioAt = DateTime.now();
     _audio.push(base64Decode(b64));
   }
 
@@ -239,6 +243,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       _hangUp(reason: 'Связь скоро оборвётся — звонок завершён. Набери ещё раз.');
       return;
     }
+    final tc = m['toolCall'];
+    if (tc is Map && tc['functionCalls'] is List) {
+      _onToolCalls(tc['functionCalls'] as List);
+      return;
+    }
     final sc = m['serverContent'];
     if (sc is! Map) return;
 
@@ -253,6 +262,36 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (inText is String && inText.isNotEmpty) _addTranscript('user', inText);
     final outText = sc['outputTranscription'] is Map ? sc['outputTranscription']['text'] : null;
     if (outText is String && outText.isNotEmpty) _addTranscript('assistant', outText);
+  }
+
+  /// Модель просит закончить звонок: отвечаем ей и вешаем трубку, когда договорит прощание
+  void _onToolCalls(List calls) {
+    final responses = <Map<String, dynamic>>[];
+    var end = false;
+    for (final c in calls) {
+      if (c is! Map) continue;
+      final name = c['name'];
+      responses.add({
+        if (c['id'] != null) 'id': c['id'],
+        'name': name,
+        'response': {'result': name == 'end_call' ? 'ok' : 'unknown tool'},
+      });
+      if (name == 'end_call') end = true;
+    }
+    if (responses.isNotEmpty) _send({'toolResponse': {'functionResponses': responses}});
+    if (end && !_endPending) {
+      _endPending = true;
+      final since = DateTime.now();
+      if (mounted) setState(() => _status = 'Кореш прощается…');
+      _endTimer = Timer.periodic(const Duration(milliseconds: 300), (t) {
+        final now = DateTime.now();
+        final quiet = now.difference(_lastAudioAt) > const Duration(milliseconds: 1200) && _phase != _Phase.speaking;
+        if ((quiet && now.difference(since) > const Duration(milliseconds: 1500)) || now.difference(since) > const Duration(seconds: 9)) {
+          t.cancel();
+          _hangUp();
+        }
+      });
+    }
   }
 
   void _addTranscript(String role, String piece) {
@@ -281,6 +320,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (_closing) return;
     _closing = true;
     _ticker?.cancel();
+    _endTimer?.cancel();
     if (mounted) {
       setState(() {
         _phase = _Phase.ended;
@@ -334,6 +374,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       _wsSub?.cancel();
       _ws?.sink.close();
       _ticker?.cancel();
+      _endTimer?.cancel();
     }
     _recorder.dispose();
     _pulse.dispose();

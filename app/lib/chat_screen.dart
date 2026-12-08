@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -816,6 +818,7 @@ class _BotMessage extends StatelessWidget {
                   onCopy: () => onCopy(c.code),
                 ),
               final FileSeg f => _FileCard(seg: f, onDownload: () => onDownload(f), onCopy: f.ext == 'pdf' ? null : () => onCopy(f.content)),
+              ImageSeg(:final path) => _ImageCard(path: path),
             },
           if (!msg.system)
             Row(children: [
@@ -825,7 +828,7 @@ class _BotMessage extends StatelessWidget {
                 active: speaking,
                 onTap: () => onSpeak(key, speakableText(msg.content)),
               ),
-              _Action(icon: Icons.copy_rounded, tooltip: 'Скопировать', onTap: () => onCopy(msg.content)),
+              _Action(icon: Icons.copy_rounded, tooltip: 'Скопировать', onTap: () => onCopy(stripImageMarkers(msg.content))),
               if (onReport != null) _Action(icon: Icons.flag_outlined, tooltip: 'Пожаловаться', onTap: onReport!),
             ]),
         ]),
@@ -891,6 +894,117 @@ class _CodeBlock extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: SelectableText(seg.code, style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: Color(0xFFEDEDED), height: 1.4)),
         ),
+      ]),
+    );
+  }
+}
+
+/// Картинка из приватного бакета: показываем по временной подписанной ссылке.
+class _ImageCard extends StatefulWidget {
+  const _ImageCard({required this.path});
+  final String path;
+
+  static final _urls = <String, (String, DateTime)>{};
+
+  @override
+  State<_ImageCard> createState() => _ImageCardState();
+}
+
+class _ImageCardState extends State<_ImageCard> {
+  String? _url;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final cached = _ImageCard._urls[widget.path];
+    if (cached != null && cached.$2.isAfter(DateTime.now())) {
+      setState(() => _url = cached.$1);
+      return;
+    }
+    try {
+      final u = await supa.storage.from('images').createSignedUrl(widget.path, 3600);
+      _ImageCard._urls[widget.path] = (u, DateTime.now().add(const Duration(minutes: 50)));
+      if (mounted) setState(() => _url = u);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  Future<void> _download() async {
+    final u = _url;
+    if (u == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 30));
+      if (r.statusCode != 200) throw Exception();
+      final ext = widget.path.split('.').last;
+      await FileSaver.instance.saveFile(
+        name: 'koresh-${DateTime.now().millisecondsSinceEpoch}',
+        bytes: r.bodyBytes,
+        fileExtension: ext,
+        mimeType: ext == 'png' ? MimeType.png : MimeType.jpeg,
+      );
+      messenger.showSnackBar(const SnackBar(content: Text('Картинка сохранена 👌')));
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('Не получилось сохранить')));
+    }
+  }
+
+  void _open() {
+    final u = _url;
+    if (u == null) return;
+    showDialog(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => GestureDetector(
+        onTap: () => Navigator.pop(ctx),
+        child: InteractiveViewer(maxScale: 5, child: Center(child: Image.network(u))),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    Widget body;
+    if (_failed) {
+      body = SizedBox(height: 120, child: Center(child: Text('Картинка недоступна', style: TextStyle(color: k.muted))));
+    } else if (_url == null) {
+      body = const SizedBox(height: 260, child: Center(child: CircularProgressIndicator()));
+    } else {
+      body = GestureDetector(
+        onTap: _open,
+        child: Image.network(
+          _url!,
+          fit: BoxFit.cover,
+          loadingBuilder: (_, child, p) => p == null ? child : const SizedBox(height: 260, child: Center(child: CircularProgressIndicator())),
+          errorBuilder: (_, __, ___) => SizedBox(height: 120, child: Center(child: Text('Картинка не загрузилась', style: TextStyle(color: k.muted)))),
+        ),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      constraints: const BoxConstraints(maxWidth: 420),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(18)),
+      child: Stack(children: [
+        body,
+        if (_url != null)
+          Positioned(
+            right: 8,
+            bottom: 8,
+            child: IconButton.filled(
+              tooltip: 'Сохранить',
+              style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
+              icon: const Icon(Icons.download_rounded, size: 20),
+              onPressed: _download,
+            ),
+          ),
       ]),
     );
   }

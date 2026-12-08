@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -8,6 +10,7 @@ import 'plugins_screen.dart';
 import 'subscription_screen.dart';
 import 'support.dart';
 import 'theme.dart';
+import 'tts_player.dart';
 import 'visuals.dart';
 
 /// Возвращает true, если переписку стёрли (чату надо перезагрузиться).
@@ -23,17 +26,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _mat = true;
   bool _loaded = false;
   bool _cleared = false;
+  String _voice = 'm_low';
+  String _modelPref = 'best';
+  bool _paid = false;
+  String? _sampleLoading;
+  String? _samplePlaying;
+  final _player = PcmPlayer();
+
+  static const _voices = [
+    ('m_low', 'Мужской низкий', Icons.man),
+    ('m_high', 'Мужской высокий', Icons.man_2),
+    ('f_low', 'Женский низкий', Icons.woman),
+    ('f_high', 'Женский высокий', Icons.woman_2),
+  ];
 
   User get _user => supa.auth.currentUser!;
 
   @override
   void initState() {
     super.initState();
-    supa.from('profiles').select('name, mat').eq('id', _user.id).maybeSingle().then((p) {
+    supa
+        .from('profiles')
+        .select('name, mat, voice, model_pref, plan, plan_until, is_premium')
+        .eq('id', _user.id)
+        .maybeSingle()
+        .then((p) {
       if (!mounted) return;
+      var plan = (p?['plan'] as String?) ?? 'free';
+      final until = DateTime.tryParse((p?['plan_until'] as String?) ?? '');
+      if (until != null && until.isBefore(DateTime.now())) plan = 'free';
+      if (plan == 'free' && p?['is_premium'] == true) plan = 'pro';
       setState(() {
         _name.text = (p?['name'] as String?) ?? '';
         _mat = (p?['mat'] as bool?) ?? true;
+        _voice = (p?['voice'] as String?) ?? 'm_low';
+        _modelPref = (p?['model_pref'] as String?) ?? 'best';
+        _paid = plan != 'free';
         _loaded = true;
       });
     }).catchError((_) {
@@ -62,6 +90,106 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _mat = !v);
       _snack('Не сохранилось');
     }
+  }
+
+  @override
+  void dispose() {
+    _player.stop();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _setVoice(String v) async {
+    final old = _voice;
+    setState(() => _voice = v);
+    try {
+      await supa.from('profiles').update({'voice': v}).eq('id', _user.id);
+    } catch (_) {
+      if (mounted) setState(() => _voice = old);
+      _snack('Не сохранилось');
+    }
+  }
+
+  Future<void> _setModel(String v) async {
+    final old = _modelPref;
+    setState(() => _modelPref = v);
+    try {
+      await supa.from('profiles').update({'model_pref': v}).eq('id', _user.id);
+    } catch (_) {
+      if (mounted) setState(() => _modelPref = old);
+      _snack('Не сохранилось');
+    }
+  }
+
+  Future<void> _sample(String v) async {
+    if (_samplePlaying == v || _sampleLoading == v) {
+      await _player.stop();
+      if (mounted) setState(() => _samplePlaying = _sampleLoading = null);
+      return;
+    }
+    await _player.stop();
+    setState(() {
+      _samplePlaying = null;
+      _sampleLoading = v;
+    });
+    try {
+      final res = await supa.functions.invoke('tts', body: {'sample': v}).timeout(const Duration(seconds: 30));
+      final d = res.data as Map;
+      if (!mounted || _sampleLoading != v) return;
+      setState(() {
+        _sampleLoading = null;
+        _samplePlaying = v;
+      });
+      await _player.play(base64Decode(d['audio'] as String), (d['rate'] as num?)?.toInt() ?? 24000);
+    } catch (_) {
+      if (mounted && _sampleLoading == v) _snack('Образец щас недоступен, попробуй позже');
+    }
+    if (mounted && (_samplePlaying == v || _sampleLoading == v)) {
+      setState(() => _samplePlaying = _sampleLoading = null);
+    }
+  }
+
+  Widget _voiceTile((String, String, IconData) v) {
+    final (key, title, icon) = v;
+    final loading = _sampleLoading == key;
+    final playing = _samplePlaying == key;
+    return ListTile(
+      leading: Icon(_voice == key ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: _voice == key ? kAccent : null),
+      title: Text(title),
+      onTap: () => _setVoice(key),
+      trailing: TextButton.icon(
+        onPressed: () => _sample(key),
+        icon: loading
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+        label: Text(playing ? 'Стоп' : 'Прослушать'),
+      ),
+    );
+  }
+
+  Widget _modelPicker() {
+    if (!_paid) {
+      return const ListTile(
+        leading: Icon(Icons.bolt),
+        title: Text('Быстрая модель'),
+        subtitle: Text('На Free доступна только быстрая модель. Умная — в Plus и Pro.'),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'best', label: Text('Лучшая'), icon: Icon(Icons.auto_awesome)),
+            ButtonSegment(value: 'fast', label: Text('Быстрая'), icon: Icon(Icons.bolt)),
+          ],
+          selected: {_modelPref},
+          onSelectionChanged: (x) => _setModel(x.first),
+        ),
+      ),
+    );
   }
 
   Future<bool> _confirm(String title, String body, String yes) async {
@@ -190,6 +318,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen())),
                   ),
                 ]),
+                IosSection(
+                  header: 'Голос Кореша',
+                  footer: 'Этим голосом Кореш читает ответы и говорит в звонке.',
+                  children: [for (final v in _voices) _voiceTile(v)],
+                ),
+                IosSection(
+                  header: 'Модель ИИ',
+                  footer: _paid ? 'Лучшая — умнее, быстрая — отвечает шустрее.' : null,
+                  children: [_modelPicker()],
+                ),
                 IosSection(header: 'Оформление', children: [_themePicker()]),
                 IosSection(header: 'Помощь', children: [
                   IosTile(icon: Icons.support_agent, color: const Color(0xFF30B0C7), title: 'Техподдержка',

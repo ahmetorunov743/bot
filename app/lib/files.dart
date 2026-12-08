@@ -20,6 +20,12 @@ class CodeSeg extends Segment {
   final String code;
 }
 
+/// Картинка, которую нарисовал Кореш: путь в приватном бакете images
+class ImageSeg extends Segment {
+  ImageSeg(this.path);
+  final String path;
+}
+
 class FileSeg extends Segment {
   FileSeg(this.name, this.content);
   final String name;
@@ -56,9 +62,26 @@ List<Segment> parseSegments(String s) {
   return out;
 }
 
+final _imgLine = RegExp(r'^\[\[img:([\w\-]+/[\w\-]+\.(?:png|jpe?g|webp))\]\]$');
+
 void _addText(List<Segment> out, String t) {
-  final x = t.trim();
-  if (x.isNotEmpty) out.add(TextSeg(x));
+  final buf = <String>[];
+  void flush() {
+    final x = buf.join('\n').trim();
+    if (x.isNotEmpty) out.add(TextSeg(x));
+    buf.clear();
+  }
+
+  for (final line in t.split('\n')) {
+    final m = _imgLine.firstMatch(line.trim());
+    if (m != null) {
+      flush();
+      out.add(ImageSeg(m.group(1)!));
+    } else {
+      buf.add(line);
+    }
+  }
+  flush();
 }
 
 /// Только имя файла: без путей, без странных символов, разрешённое расширение
@@ -71,6 +94,9 @@ String? safeFileName(String raw) {
   if (!allowedExt.contains(ext)) return null;
   return n;
 }
+
+/// Ответ без служебных строк [[img:…]] — для копирования
+String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[img:[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
 
 /// Текст для озвучки: без кода и файлов, без markdown-мусора и эмодзи
 String speakableText(String s) {

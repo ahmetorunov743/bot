@@ -44,8 +44,12 @@
   async function loadStats() {
     const s = await call({ action: 'stats' });
     const box = $('stats'); box.replaceChildren();
-    const items = [['Пользователей', s.users], ['Новых за 7 дней', s.users_7d], ['Plus', s.plus], ['Pro', s.pro], ['Новых жалоб', s.reports_new], ['Сообщений сегодня', s.messages_today], ['Забанено', s.banned]];
+    const items = [['Пользователей', s.users], ['Новых за 7 дней', s.users_7d], ['Plus', s.plus], ['Pro', s.pro], ['Новых жалоб', s.reports_new], ['Сообщений сегодня', s.messages_today], ['Поисков сегодня', s.searches_today ?? 0], ['Картинок сегодня', s.images_today ?? 0], ['Забанено', s.banned]];
     for (const [k, v] of items) box.append(el('div', { class: 'card stat' }, el('b', { text: String(v) }), el('span', { text: k })));
+    const SV = { claude: 'Claude', groq: 'Groq', gemini: 'Gemini (звонок, картинки)', elevenlabs: 'ElevenLabs (голос)', tavily: 'Tavily (поиск)' };
+    const sv = el('div', { class: 'card', style: 'grid-column:1/-1' }, el('b', { text: 'Ключи на сервере' }));
+    for (const [k, on] of Object.entries(s.services || {})) sv.append(el('div', { text: (on ? '✅ ' : '⚪ ') + (SV[k] || k) }));
+    box.append(sv);
     const cats = $('cats'); cats.replaceChildren();
     const entries = Object.entries(s.reports_30d_by_category || {}).sort((a, b) => b[1] - a[1]);
     if (!entries.length) cats.append(el('span', { class: 'muted', text: 'Жалоб пока нет 👌' }));
