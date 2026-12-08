@@ -77,7 +77,9 @@ export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, u
       if (!query) return "пустой запрос";
       const deny = await limit(ctx, "search");
       if (deny) return `поиск недоступен: ${deny}. Скажи корешу об этом честно.`;
-      return await search(query);
+      const found = await search(query);
+      if (found.ok) ctx.charge(FEATURE_TOKENS.search); // токены списываем только за удачный поиск
+      return found.text;
     }
     case "draw": {
       if (!IMAGES_ON) return "рисование не подключено на сервере";
@@ -89,20 +91,19 @@ export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, u
       const path = await draw(ctx, prompt);
       if (!path) return "не получилось нарисовать (модель отказала или перегружена). Скажи корешу и предложи переформулировать.";
       ctx.images.push(path);
+      ctx.charge(FEATURE_TOKENS.image);
       return "картинка готова и будет показана корешу под твоим ответом. Коротко прокомментируй её, ссылку не пиши.";
     }
   }
   return `нет такого инструмента: ${name}`;
 }
 
-async function limit(ctx: ToolCtx, f: Feature): Promise<string | null> {
-  const deny = await useFeature(ctx.admin, ctx.userId, ctx.plan, f);
-  if (!deny) ctx.charge(FEATURE_TOKENS[f]);
-  return deny;
+function limit(ctx: ToolCtx, f: Feature): Promise<string | null> {
+  return useFeature(ctx.admin, ctx.userId, ctx.plan, f);
 }
 
 // ---------- поиск ----------
-async function search(query: string): Promise<string> {
+async function search(query: string): Promise<{ ok: boolean; text: string }> {
   try {
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST",
@@ -112,17 +113,17 @@ async function search(query: string): Promise<string> {
     });
     if (!res.ok) {
       console.error("tavily", res.status, (await res.text()).slice(0, 200));
-      return "поиск сейчас не отвечает, попробуй позже";
+      return { ok: false, text: "поиск сейчас не отвечает, попробуй позже" };
     }
     const data = await res.json();
     // deno-lint-ignore no-explicit-any
     const items = (data.results ?? []).slice(0, 5).map((r: any, i: number) =>
       `[${i + 1}] ${String(r.title ?? "").slice(0, 200)}\n${String(r.url ?? "").slice(0, 300)}\n${String(r.content ?? "").replace(/\s+/g, " ").slice(0, 1200)}`
     );
-    return items.length ? items.join("\n\n") : "ничего не нашлось";
+    return { ok: true, text: items.length ? items.join("\n\n") : "ничего не нашлось" };
   } catch (e) {
     console.error("tavily error", String(e).slice(0, 200));
-    return "поиск сейчас не отвечает, попробуй позже";
+    return { ok: false, text: "поиск сейчас не отвечает, попробуй позже" };
   }
 }
 
@@ -252,7 +253,7 @@ export function calc(src: string): number {
       const n = id[0].toLowerCase();
       if (n === "pi") return Math.PI;
       if (n === "e") return Math.E;
-      const f = FUNCS[n];
+      const f = Object.hasOwn(FUNCS, n) ? FUNCS[n] : undefined; // без прототипа (constructor и т.п.)
       if (!f) throw new Error(`не знаю функцию ${n}`);
       expect("(");
       const args = [expr()];

@@ -320,7 +320,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ]),
                 IosSection(
                   header: 'Голос Кореша',
-                  footer: 'Этим голосом Кореш читает ответы и говорит в звонке.',
+                  footer: _paid
+                      ? 'Этим голосом Кореш читает ответы и говорит в звонке. Озвучка — ElevenLabs.'
+                      : 'Этим голосом Кореш читает ответы и говорит в звонке. На Free голос от Gemini, премиальный ElevenLabs — в Plus и Pro.',
                   children: [for (final v in _voices) _voiceTile(v)],
                 ),
                 IosSection(

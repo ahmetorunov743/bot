@@ -95,6 +95,40 @@ String? safeFileName(String raw) {
   return n;
 }
 
+/// Кусок текста: обычный или ссылка (только http/https — никаких javascript: и прочего)
+class TextPiece {
+  const TextPiece(this.text, [this.url]);
+  final String text;
+  final String? url;
+}
+
+final _linkRe = RegExp(r'''\[([^\]\n]{1,200})\]\((https?://[^\s)]+)\)|https?://[^\s<>"'\]\[]+''');
+
+List<TextPiece> splitLinks(String s) {
+  final out = <TextPiece>[];
+  var pos = 0;
+  for (final m in _linkRe.allMatches(s)) {
+    var url = m.group(2) ?? m.group(0)!;
+    var label = m.group(1);
+    var end = m.end;
+    if (label == null) {
+      // хвостовая пунктуация — не часть ссылки
+      final trimmed = url.replaceFirst(RegExp(r'[.,;:!?)»]+$'), '');
+      end -= url.length - trimmed.length;
+      url = trimmed;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) continue;
+    if (m.start > pos) out.add(TextPiece(s.substring(pos, m.start)));
+    // Подпись ссылки может врать («сбербанк» → левый сайт): рядом всегда показываем настоящий домен
+    final host = uri.host.replaceFirst(RegExp(r'^www\.'), '');
+    out.add(TextPiece(label == null || label.trim() == url ? url : '${label.trim()} ($host)', url));
+    pos = end;
+  }
+  if (pos < s.length) out.add(TextPiece(s.substring(pos)));
+  return out;
+}
+
 /// Ответ без служебных строк [[img:…]] — для копирования
 String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[img:[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
 
@@ -109,6 +143,7 @@ String speakableText(String s) {
       .replaceAll(RegExp(r'`[^`]*`'), '')
       .replaceAll(RegExp(r'[*_#>~|]'), '')
       .replaceAll(RegExp(r'\[([^\]]*)\]\([^)]*\)'), r'$1')
+      .replaceAll(RegExp(r'https?://\S+'), '') // ссылки вслух не читаем
       .replaceAll(RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]', unicode: true), '')
       .trim();
 }

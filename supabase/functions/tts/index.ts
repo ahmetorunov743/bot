@@ -39,6 +39,11 @@ const TTS_MODELS = (Deno.env.get("TTS_MODEL") ?? "gemini-3.1-flash-tts-preview,g
 const FREE_TTS_DAILY = Number(Deno.env.get("FREE_TTS_DAILY") ?? "80");
 const PREMIUM_TTS_DAILY = Number(Deno.env.get("PREMIUM_TTS_DAILY") ?? "800");
 const GLOBAL_TTS_DAILY = Number(Deno.env.get("GLOBAL_TTS_DAILY") ?? "5000");
+// ElevenLabs дорогой (бесплатный запас ~10 мин в месяц): по умолчанию только для Plus/Pro, Free звучит через Gemini.
+// ELEVEN_FOR_FREE=1 — включить и для бесплатных.
+const ELEVEN_FOR_FREE = Deno.env.get("ELEVEN_FOR_FREE") === "1";
+// Если ElevenLabs сказал «запас кончился/ключ не тот» — не дёргаем его 15 минут (меньше задержка у всех)
+let elevenDownUntil = 0;
 const MAX_CHARS = 900; // один кусок; длинный ответ клиент режет на части
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -175,7 +180,7 @@ Deno.serve(withCors(async (req) => {
 
   const voice: VoiceKey = asked ?? (VOICE_KEYS.includes(profile?.voice) ? profile!.voice : "m_low");
   let lastErr = "";
-  if (ELEVEN_KEY) {
+  if (ELEVEN_KEY && (paid || ELEVEN_FOR_FREE) && Date.now() > elevenDownUntil) {
     try {
       const out = await eleven(text, voice);
       if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
@@ -183,6 +188,8 @@ Deno.serve(withCors(async (req) => {
     } catch (e) {
       lastErr = (e as Error).message;
       console.error("tts eleven:", lastErr.slice(0, 300)); // запас кончился или ключ кривой — пробуем Gemini
+      const st = Number(lastErr.match(/^tts (\d+)/)?.[1] ?? 0);
+      if (st === 401 || st === 402 || /quota/i.test(lastErr)) elevenDownUntil = Date.now() + 15 * 60_000;
     }
   }
   for (const model of GEMINI_KEY ? TTS_MODELS : []) {

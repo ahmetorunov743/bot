@@ -37,6 +37,8 @@ class LiveAudio {
     if (_starving) {
       _starving = false;
       onStart?.call();
+      // запас в 200 мс, чтобы звук не заикался, пока ждём следующий колбэк
+      _feedNext();
       _feedNext();
     }
   }
@@ -99,7 +101,8 @@ class LiveAudio {
       _offset = 0;
     }
     if (n == 0) return;
-    FlutterPcmSound.feed(PcmArrayInt16(bytes: ByteData.sublistView(out, 0, n * 2))).catchError((_) {});
+    // ВАЖНО: sublistView считает в элементах Int16List (сэмплах), не в байтах
+    FlutterPcmSound.feed(PcmArrayInt16(bytes: ByteData.sublistView(out, 0, n))).catchError((_) {});
   }
 
   Future<void> dispose() async {

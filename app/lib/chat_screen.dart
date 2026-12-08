@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_saver/file_saver.dart';
@@ -10,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'files.dart';
 import 'main.dart';
@@ -258,16 +260,18 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ---------- Озвучка ----------
   /// Режем текст на куски по предложениям (каждый кусок озвучивается отдельно, следующий грузится заранее)
-  static List<String> _chunks(String text, {int max = 600}) {
+  static List<String> _chunks(String text, {int size = 600, int first = 220}) {
     final parts = RegExp(r'[^.!?…\n]+[.!?…]*\s*').allMatches(text).map((m) => m.group(0)!).toList();
     final out = <String>[];
     var cur = '';
+    // первый кусок короткий: озвучка начинается почти сразу, остальное догружается фоном
+    int limit() => out.isEmpty ? first : size;
     for (var p in parts) {
-      while (p.length > max) {
-        out.add(p.substring(0, max));
-        p = p.substring(max);
+      while (p.length > limit()) {
+        out.add(p.substring(0, limit()));
+        p = p.substring(limit());
       }
-      if ((cur + p).length > max && cur.trim().isNotEmpty) {
+      if ((cur + p).length > limit() && cur.trim().isNotEmpty) {
         out.add(cur.trim());
         cur = '';
       }
@@ -809,7 +813,7 @@ class _BotMessage extends StatelessWidget {
                   margin: const EdgeInsets.symmetric(vertical: 2),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(color: k.botBubble, borderRadius: BorderRadius.circular(20)),
-                  child: SelectableText(text, style: TextStyle(fontSize: 16, height: 1.4, color: msg.system ? k.muted : null)),
+                  child: _LinkText(text, style: TextStyle(fontSize: 16, height: 1.4, color: msg.system ? k.muted : null)),
                 ),
               final CodeSeg c => _CodeBlock(
                   seg: c,
@@ -896,6 +900,65 @@ class _CodeBlock extends StatelessWidget {
         ),
       ]),
     );
+  }
+}
+
+/// Текст с кликабельными ссылками (источники поиска и т.п.)
+class _LinkText extends StatefulWidget {
+  const _LinkText(this.text, {this.style});
+  final String text;
+  final TextStyle? style;
+
+  @override
+  State<_LinkText> createState() => _LinkTextState();
+}
+
+class _LinkTextState extends State<_LinkText> {
+  final _taps = <TapGestureRecognizer>[];
+
+  @override
+  void dispose() {
+    for (final t in _taps) {
+      t.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pieces = splitLinks(widget.text);
+    if (pieces.every((p) => p.url == null)) return SelectableText(widget.text, style: widget.style);
+    for (final t in _taps) {
+      t.dispose();
+    }
+    _taps.clear();
+    final linkStyle = TextStyle(color: kAccent, decoration: TextDecoration.underline, decorationColor: kAccent.withValues(alpha: 0.6));
+    return SelectableText.rich(
+      TextSpan(style: widget.style, children: [
+        for (final p in pieces)
+          if (p.url == null)
+            TextSpan(text: p.text)
+          else
+            TextSpan(
+              text: p.text,
+              style: linkStyle,
+              recognizer: (TapGestureRecognizer()..onTap = () => _open(p.url!)).also(_taps.add),
+            ),
+      ]),
+    );
+  }
+
+  Future<void> _open(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
+extension _Also<T> on T {
+  T also(void Function(T) f) {
+    f(this);
+    return this;
   }
 }
 
