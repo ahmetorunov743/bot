@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'auth_screen.dart';
+import 'billing.dart';
 import 'chat_screen.dart';
 import 'config.dart';
 import 'onboarding_screen.dart';
@@ -67,6 +68,10 @@ class _StartGateState extends State<StartGate> {
     // Анонимные сессии из старых версий больше не пускаем — нужен аккаунт
     final uid = (user == null || user.isAnonymous) ? null : user.id;
     if (uid == _uid && _profile != null) return;
+    // Google Play: подтянуть покупки и продления подписки (только Android)
+    if (uid != null && Billing.supported) {
+      unawaited(Billing.instance.init().then((_) => Billing.instance.sync()));
+    }
     setState(() {
       _uid = uid;
       _profile = uid == null ? null : _hasProfile(uid);

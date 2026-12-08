@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'billing.dart';
 import 'main.dart';
 import 'support.dart';
 import 'theme.dart';
@@ -48,10 +49,39 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   int _voiceSec = 0;
   bool _loading = true;
 
+  final _billing = Billing.instance;
+
   @override
   void initState() {
     super.initState();
     _load();
+    _billing.planVersion.addListener(_load);
+    _billing.message.addListener(_onMessage);
+    if (Billing.supported) {
+      _billing.init().then((_) {
+        if (mounted) setState(() {}); // цены из Google Play
+        _billing.sync();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _billing.planVersion.removeListener(_load);
+    _billing.message.removeListener(_onMessage);
+    super.dispose();
+  }
+
+  void _onMessage() {
+    final m = _billing.message.value;
+    if (m == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 5)));
+    _billing.message.value = null;
+  }
+
+  String _price(_PlanInfo p) {
+    final d = _billing.products[p.id];
+    return d == null ? p.price : '${d.price} / месяц';
   }
 
   Future<void> _load() async {
@@ -89,20 +119,25 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   void _buy(_PlanInfo p) {
+    if (Billing.supported && _billing.available) {
+      _billing.buy(p.id);
+      return;
+    }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Подписка ${p.title}'),
-        content: const Text(
-            'Онлайн-оплату подключаем прямо сейчас. Пока оформить подписку можно через техподдержку: напиши, какой тариф хочешь, и мы подскажем, как оплатить.'),
+        content: Text(Billing.supported
+            ? 'Google Play сейчас недоступен на этом телефоне. Проверь, что Play Маркет установлен и ты в него вошёл, и попробуй ещё раз.'
+            : 'Оплата на сайте скоро будет. Сейчас подписку можно оформить в Android-приложении через Google Play — она сразу заработает и здесь, в том же аккаунте.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Позже')),
-          FilledButton(
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Понятно')),
+          TextButton(
             onPressed: () {
               Navigator.pop(ctx);
               showSupportSheet(context, category: 'payment');
             },
-            child: const Text('Написать'),
+            child: const Text('Техподдержка'),
           ),
         ],
       ),
@@ -145,7 +180,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               const SizedBox(height: 8),
               Text(
                 'Токены — общий запас на всё: переписку, файлы, звонки и озвучку. Минута звонка расходует примерно '
-                '10 000 токенов, обычное сообщение — от 1 000 до 10 000. Подробно — в «Условиях использования».',
+                '10 000 токенов, обычное сообщение — от 1 000 до 10 000. Подробно — в «Условиях использования».'
+                '${Billing.supported ? '\n\nОплата через Google Play, подписка продлевается каждый месяц. Отменить можно в любой момент: Google Play → Платежи и подписки → Подписки.' : ''}',
                 style: TextStyle(color: k.muted, fontSize: 13),
               ),
             ]),
@@ -166,7 +202,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         Row(children: [
           Text(p.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const Spacer(),
-          Text(p.price, style: const TextStyle(fontWeight: FontWeight.w600, color: kAccent)),
+          Text(_price(p), style: const TextStyle(fontWeight: FontWeight.w600, color: kAccent)),
         ]),
         const SizedBox(height: 8),
         for (final t in p.points)
@@ -179,7 +215,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           ),
         if (p.id != 'free' && !mine) ...[
           const SizedBox(height: 10),
-          SizedBox(width: double.infinity, child: FilledButton(onPressed: () => _buy(p), child: Text('Подключить ${p.title}'))),
+          ValueListenableBuilder<bool>(
+            valueListenable: _billing.busy,
+            builder: (_, busy, __) => SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: busy ? null : () => _buy(p),
+                child: busy
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Text(_plan == 'free' ? 'Подключить ${p.title}' : 'Перейти на ${p.title}'),
+              ),
+            ),
+          ),
         ],
         if (mine) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Активен', style: TextStyle(color: k.muted))),
       ]),
