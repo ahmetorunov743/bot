@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_saver/file_saver.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -149,20 +150,23 @@ String speakableText(String s) {
 }
 
 /// Сохраняет файл: в браузере — скачивание, на телефоне — в «Загрузки» приложения.
-Future<String> saveGeneratedFile(FileSeg f) async {
+/// Скачать файл. На сайте — обычная загрузка браузера; в APK — системное окно «Сохранить как»
+/// (юзер сам выбирает папку, например «Загрузки»). null — юзер передумал.
+Future<String?> saveGeneratedFile(FileSeg f) async {
   final base = f.name.substring(0, f.name.length - f.ext.length - 1);
-  if (f.ext == 'pdf') {
-    final bytes = await buildPdf(f.content);
-    return FileSaver.instance.saveFile(name: base, bytes: bytes, fileExtension: 'pdf', mimeType: MimeType.pdf);
-  }
+  final isPdf = f.ext == 'pdf';
+  final bytes = isPdf ? await buildPdf(f.content) : Uint8List.fromList(utf8.encode(f.content));
+  return saveBytes(base, f.ext, bytes, pdf: isPdf);
+}
+
+Future<String?> saveBytes(String base, String ext, Uint8List bytes, {bool pdf = false, MimeType? mime}) {
+  final type = mime ?? (pdf ? MimeType.pdf : MimeType.custom);
   // octet-stream: браузер скачивает, а не открывает (никакого исполнения HTML/JS на нашем домене)
-  return FileSaver.instance.saveFile(
-    name: base,
-    bytes: Uint8List.fromList(utf8.encode(f.content)),
-    fileExtension: f.ext,
-    mimeType: MimeType.custom,
-    customMimeType: 'application/octet-stream',
-  );
+  final custom = type == MimeType.custom ? 'application/octet-stream' : null;
+  if (kIsWeb) {
+    return FileSaver.instance.saveFile(name: base, bytes: bytes, fileExtension: ext, mimeType: type, customMimeType: custom);
+  }
+  return FileSaver.instance.saveAs(name: base, bytes: bytes, fileExtension: ext, mimeType: type, customMimeType: custom);
 }
 
 /// PDF из простого текста/markdown: # заголовки, - списки, обычные абзацы. Кириллица через Roboto.

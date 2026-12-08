@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -13,6 +14,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
 import 'plugins_screen.dart';
@@ -71,8 +73,18 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _convId; // null = новый чат, создастся на сервере с первым сообщением
   bool _loading = true;
   bool _typing = false;
-  bool _listening = false;
+  bool _listening = false; // идёт запись голоса (диктовка)
   bool _sttReady = false;
+  String _recBefore = ''; // что было в поле до записи (для «удалить»)
+  String _recBase = ''; // уже распознанный текст прошлых кусков записи
+  DateTime? _recStart;
+  Timer? _recTimer;
+  bool _recRestarting = false;
+  static const _recMax = Duration(minutes: 30);
+  // Остановка ответа: номер текущей отправки и что отправили
+  int _sendRun = 0;
+  ChatMsg? _pendingMsg;
+  String _pendingText = '';
   int? _left;
   String? _speakingKey; // что сейчас озвучивается
   String _name = '';
@@ -92,6 +104,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _speakRun++;
     _player.dispose();
     _tts.stop();
+    _listening = false;
+    _recTimer?.cancel();
     _stt.cancel();
     super.dispose();
   }
@@ -220,19 +234,35 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _send([String? override]) async {
+    if (_listening) {
+      // отправили с клавиатуры посреди записи — запись заканчиваем
+      _listening = false;
+      _recTimer?.cancel();
+      _stt.stop().catchError((_) {});
+    }
     final text = (override ?? _input.text).trim();
     if (text.isEmpty || _typing) return;
     _input.clear();
     final mine = ChatMsg(role: 'user', content: text);
+    final run = ++_sendRun;
+    final convAtSend = _convId;
+    _pendingMsg = mine;
+    _pendingText = text;
     setState(() {
       _msgs.add(mine);
       _typing = true;
     });
     _toBottom();
+    bool alive() => mounted && run == _sendRun;
 
     try {
-      final res = await supa.functions.invoke('chat', body: {'message': text, 'conversation_id': _convId}).timeout(const Duration(seconds: 120));
+      final res = await supa.functions.invoke('chat', body: {'message': text, 'conversation_id': convAtSend}).timeout(const Duration(seconds: 120));
       final data = res.data as Map<String, dynamic>;
+      if (!alive()) {
+        // Юзер нажал «стоп»: ответ не показываем и стираем пару из истории
+        _discardStopped(data, convAtSend);
+        return;
+      }
       mine.id = data['user_message_id'] as int?;
       final newId = data['conversation_id'] as String?;
       final wasNew = newId != null && newId != _convId;
@@ -245,17 +275,51 @@ class _ChatScreenState extends State<ChatScreen> {
         _left = data['left'] as int?;
       });
     } on FunctionException catch (e) {
+      if (!alive()) return;
       final details = e.details;
       final reply = details is Map && details['reply'] is String ? details['reply'] as String : 'Бля, что-то сломалось. Попробуй ещё раз.';
       setState(() => _msgs.add(ChatMsg(role: 'assistant', content: reply, system: true)));
       if (e.status == 429) setState(() => _left = 0);
       if (e.status == 401) supa.auth.signOut();
     } catch (_) {
+      if (!alive()) return;
       setState(() => _msgs.add(ChatMsg(role: 'assistant', content: 'Нет связи, брат. Проверь интернет.', system: true)));
     } finally {
-      if (mounted) setState(() => _typing = false);
-      _toBottom();
+      if (alive()) {
+        _pendingMsg = null;
+        setState(() => _typing = false);
+        _toBottom();
+      }
     }
+  }
+
+  /// Кнопка «стоп»: перестаём ждать ответ, сообщение возвращается в поле — можно поправить и отправить заново
+  void _stopSending() {
+    if (!_typing) return;
+    _sendRun++;
+    final m = _pendingMsg;
+    _pendingMsg = null;
+    setState(() {
+      if (m != null) _msgs.remove(m);
+      _typing = false;
+      if (_input.text.trim().isEmpty) {
+        _input.text = _pendingText;
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+      }
+    });
+  }
+
+  /// Сервер уже успел ответить на остановленное сообщение — убираем эту пару (и пустой новый чат)
+  Future<void> _discardStopped(Map<String, dynamic> data, String? convAtSend) async {
+    try {
+      final ids = [data['user_message_id'], data['message_id']].whereType<int>().toList();
+      if (ids.isNotEmpty) await supa.from('messages').delete().inFilter('id', ids);
+      final conv = data['conversation_id'] as String?;
+      if (convAtSend == null && conv != null) {
+        await supa.from('conversations').delete().eq('id', conv);
+        _loadConvs();
+      }
+    } catch (_) {}
   }
 
   // ---------- Озвучка ----------
@@ -330,20 +394,27 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ---------- Голосовой ввод ----------
+  /// Диктовка: пишет голос сколько угодно (до 30 минут), текст появляется в поле.
+  /// Сам ничего не отправляет — юзер жмёт «отправить», «стоп» или «удалить».
   Future<void> _toggleMic() async {
-    if (_listening) {
-      await _stt.stop();
-      setState(() => _listening = false);
-      return;
-    }
+    if (_listening) return _stopRecording();
     _stopSpeaking();
     if (!_sttReady) {
       try {
         _sttReady = await _stt.initialize(
           onStatus: (s) {
-            if ((s == 'done' || s == 'notListening') && mounted) setState(() => _listening = false);
+            // Телефон сам обрывает распознавание на паузах — тихо перезапускаем, пока идёт запись
+            if ((s == 'done' || s == 'notListening') && _listening) _restartListen();
           },
-          onError: (_) => mounted ? setState(() => _listening = false) : null,
+          onError: (e) {
+            if (!_listening) return;
+            if (e.permanent && e.errorMsg != 'error_no_match' && e.errorMsg != 'error_speech_timeout') {
+              _stopRecording();
+              _snack('Микрофон отвалился, запись остановлена');
+            } else {
+              _restartListen();
+            }
+          },
         );
       } catch (_) {
         _sttReady = false;
@@ -353,26 +424,81 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
     }
+    _recBefore = _input.text;
+    _recBase = _input.text.trim();
+    _recStart = DateTime.now();
+    _recTimer?.cancel();
+    _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_listening) return;
+      if (DateTime.now().difference(_recStart!) >= _recMax) {
+        _stopRecording();
+        _snack('Запись — максимум 30 минут. Текст в поле, можно отправлять.');
+      } else {
+        setState(() {});
+      }
+    });
     setState(() => _listening = true);
-    await _stt.listen(
-      listenOptions: SpeechListenOptions(
-        localeId: 'ru_RU',
-        partialResults: true,
-        cancelOnError: true,
-        autoPunctuation: true,
-        listenMode: ListenMode.dictation,
-        listenFor: const Duration(seconds: 60),
-        pauseFor: const Duration(seconds: 3),
-      ),
-      onResult: (r) {
-        _input.text = r.recognizedWords;
-        _input.selection = TextSelection.collapsed(offset: _input.text.length);
-        if (r.finalResult) {
-          setState(() => _listening = false);
-          if (r.recognizedWords.trim().isNotEmpty) _send();
-        }
-      },
-    );
+    await _listenChunk();
+  }
+
+  Future<void> _listenChunk() async {
+    if (!_listening) return;
+    try {
+      await _stt.listen(
+        listenOptions: SpeechListenOptions(
+          localeId: 'ru_RU',
+          partialResults: true,
+          cancelOnError: false,
+          autoPunctuation: true,
+          listenMode: ListenMode.dictation,
+          listenFor: _recMax,
+          pauseFor: const Duration(seconds: 60),
+        ),
+        onResult: (r) {
+          if (!_listening) return;
+          final words = r.recognizedWords.trim();
+          final t = [_recBase, words].where((x) => x.isNotEmpty).join(' ');
+          _input.text = t;
+          _input.selection = TextSelection.collapsed(offset: t.length);
+          if (r.finalResult) _recBase = t;
+        },
+      );
+    } catch (_) {
+      _restartListen();
+    }
+  }
+
+  void _restartListen() {
+    if (_recRestarting || !_listening) return;
+    _recRestarting = true;
+    Future.delayed(const Duration(milliseconds: 350), () async {
+      _recRestarting = false;
+      if (!_listening || !mounted || _stt.isListening) return;
+      _recBase = _input.text.trim(); // всё, что уже распознано, остаётся
+      await _listenChunk();
+    });
+  }
+
+  /// discard — «удалить»: вернуть поле как было до записи. send — сразу отправить.
+  Future<void> _stopRecording({bool discard = false, bool send = false}) async {
+    if (!_listening) return;
+    setState(() => _listening = false);
+    _recTimer?.cancel();
+    try {
+      await _stt.stop();
+    } catch (_) {}
+    if (discard) {
+      _input.text = _recBefore;
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+    }
+    if (send && _input.text.trim().isNotEmpty) _send();
+  }
+
+  String get _recClock {
+    final d = _recStart == null ? Duration.zero : DateTime.now().difference(_recStart!);
+    final m = d.inMinutes.toString().padLeft(2, '0');
+    final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   // ---------- Прочее ----------
@@ -486,7 +612,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _download(FileSeg f) async {
     try {
       final path = await saveGeneratedFile(f);
-      _snack(kIsWeb ? 'Скачал ${f.name}' : 'Сохранил: $path');
+      if (path == null || path.isEmpty) return; // передумал в окне сохранения
+      _snack(kIsWeb ? 'Скачал ${f.name}' : 'Сохранил ${f.name} 👌');
     } catch (_) {
       _snack('Не получилось сохранить файл');
     }
@@ -600,39 +727,73 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _composer() {
     final k = KColors.of(context);
     final hasText = _input.text.trim().isNotEmpty;
+    Widget right;
+    if (_listening) {
+      // Идёт запись: стоп (текст остаётся для правки) и отправить
+      right = Row(mainAxisSize: MainAxisSize.min, children: [
+        _roundBtn(Icons.stop_rounded, () => _stopRecording(), bg: k.card, fg: Colors.redAccent, tooltip: 'Остановить запись'),
+        const SizedBox(width: 6),
+        _roundBtn(Icons.arrow_upward_rounded, hasText ? () => _stopRecording(send: true) : null, tooltip: 'Отправить'),
+      ]);
+    } else if (_typing) {
+      // Ждём ответ: можно остановить и переписать
+      right = _roundBtn(Icons.stop_rounded, _stopSending, bg: Theme.of(context).colorScheme.onSurface,
+          fg: Theme.of(context).colorScheme.surface, tooltip: 'Остановить');
+    } else if (hasText) {
+      right = Row(mainAxisSize: MainAxisSize.min, children: [
+        _MicButton(listening: false, onTap: _toggleMic),
+        const SizedBox(width: 6),
+        _roundBtn(Icons.arrow_upward_rounded, _send, tooltip: 'Отправить'),
+      ]);
+    } else {
+      right = Row(mainAxisSize: MainAxisSize.min, children: [
+        _MicButton(listening: false, onTap: _toggleMic),
+        const SizedBox(width: 6),
+        // Звонок — внизу, рядом с микрофоном
+        _roundBtn(Icons.call_rounded, _call, bg: k.card, fg: kAccent, tooltip: 'Позвонить корешу'),
+      ]);
+    }
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: 'Прикрепить'),
-          const SizedBox(width: 6),
-          Expanded(
-            child: TextField(
-              controller: _input,
-              minLines: 1,
-              maxLines: 6,
-              maxLength: 4000,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                hintText: _listening ? 'Слушаю…' : 'Сообщение',
-                counterText: '',
-                fillColor: k.card,
-              ),
-              onSubmitted: (_) => _send(),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_listening)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(children: [
+                const SizedBox(width: 8),
+                _RecDot(),
+                const SizedBox(width: 8),
+                Text('Запись  $_recClock', style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox(width: 8),
+                Expanded(child: Text('говори сколько нужно, потом жми ↑', style: TextStyle(color: k.muted, fontSize: 12), overflow: TextOverflow.ellipsis)),
+              ]),
             ),
-          ),
-          const SizedBox(width: 6),
-          if (hasText && !_listening)
-            _roundBtn(Icons.arrow_upward_rounded, _typing ? null : _send, tooltip: 'Отправить')
-          else ...[
-            _MicButton(listening: _listening, onTap: _typing ? null : _toggleMic),
-            if (!_listening) ...[
-              const SizedBox(width: 6),
-              // Звонок — внизу, рядом с микрофоном
-              _roundBtn(Icons.call_rounded, _typing ? null : _call, bg: k.card, fg: kAccent, tooltip: 'Позвонить корешу'),
-            ],
-          ],
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            if (_listening)
+              _roundBtn(Icons.delete_outline_rounded, () => _stopRecording(discard: true), bg: k.card, fg: Colors.redAccent, tooltip: 'Удалить запись')
+            else
+              _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: 'Прикрепить'),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                controller: _input,
+                minLines: 1,
+                maxLines: 6,
+                maxLength: 4000,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: InputDecoration(
+                  hintText: _listening ? 'Говори, я записываю…' : 'Сообщение',
+                  counterText: '',
+                  fillColor: k.card,
+                ),
+                onSubmitted: (_) => _send(),
+              ),
+            ),
+            const SizedBox(width: 6),
+            right,
+          ]),
         ]),
       ),
     );
@@ -706,6 +867,28 @@ class _ChatScreenState extends State<ChatScreen> {
       ]),
     );
   }
+}
+
+/// Мигающая красная точка «идёт запись»
+class _RecDot extends StatefulWidget {
+  @override
+  State<_RecDot> createState() => _RecDotState();
+}
+
+class _RecDotState extends State<_RecDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: Tween(begin: 0.25, end: 1.0).animate(_c),
+        child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle)),
+      );
 }
 
 class _MicButton extends StatefulWidget {
@@ -821,7 +1004,12 @@ class _BotMessage extends StatelessWidget {
                   onSpeak: () => onSpeak('$key-c$i', c.code),
                   onCopy: () => onCopy(c.code),
                 ),
-              final FileSeg f => _FileCard(seg: f, onDownload: () => onDownload(f), onCopy: f.ext == 'pdf' ? null : () => onCopy(f.content)),
+              final FileSeg f => _FileCard(
+                  seg: f,
+                  onDownload: () => onDownload(f),
+                  onOpen: () => openFilePreview(context, f, onDownload),
+                  onCopy: f.ext == 'pdf' ? null : () => onCopy(f.content),
+                ),
               ImageSeg(:final path) => _ImageCard(path: path),
             },
           if (!msg.system)
@@ -1006,12 +1194,9 @@ class _ImageCardState extends State<_ImageCard> {
       final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 30));
       if (r.statusCode != 200) throw Exception();
       final ext = widget.path.split('.').last;
-      await FileSaver.instance.saveFile(
-        name: 'koresh-${DateTime.now().millisecondsSinceEpoch}',
-        bytes: r.bodyBytes,
-        fileExtension: ext,
-        mimeType: ext == 'png' ? MimeType.png : MimeType.jpeg,
-      );
+      final saved = await saveBytes('koresh-${DateTime.now().millisecondsSinceEpoch}', ext, r.bodyBytes,
+          mime: ext == 'png' ? MimeType.png : MimeType.jpeg);
+      if (saved == null || saved.isEmpty) return;
       messenger.showSnackBar(const SnackBar(content: Text('Картинка сохранена 👌')));
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('Не получилось сохранить')));
@@ -1074,9 +1259,10 @@ class _ImageCardState extends State<_ImageCard> {
 }
 
 class _FileCard extends StatelessWidget {
-  const _FileCard({required this.seg, required this.onDownload, this.onCopy});
+  const _FileCard({required this.seg, required this.onDownload, required this.onOpen, this.onCopy});
   final FileSeg seg;
   final VoidCallback onDownload;
+  final VoidCallback onOpen;
   final VoidCallback? onCopy;
 
   static IconData _icon(String ext) => switch (ext) {
@@ -1103,11 +1289,16 @@ class _FileCard extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen, // тап по названию — открыть файл прямо в Кореше
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(seg.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text('${seg.ext.toUpperCase()} · $lines стр.', style: TextStyle(color: k.muted, fontSize: 12)),
+            Text('${seg.ext.toUpperCase()} · $lines стр. · нажми, чтобы открыть', style: TextStyle(color: k.muted, fontSize: 12)),
           ]),
+          ),
         ),
+        IconButton(tooltip: 'Открыть', icon: const Icon(Icons.visibility_outlined, size: 20), onPressed: onOpen),
         if (onCopy != null) IconButton(tooltip: 'Скопировать содержимое', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size(44, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
