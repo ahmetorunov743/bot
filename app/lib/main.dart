@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -11,10 +12,12 @@ import 'config.dart';
 import 'onboarding_screen.dart';
 import 'theme.dart';
 import 'visuals.dart';
+import 'i18n.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadThemeMode();
+  await loadLang();
   // Сессия сохраняется на устройстве (на вебе — в localStorage) и сама обновляется
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
   runApp(const KoreshApp());
@@ -27,15 +30,22 @@ class KoreshApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
+    return ValueListenableBuilder<String>(
+      valueListenable: appLang,
+      builder: (_, lang, __) => ValueListenableBuilder<ThemeMode>(
       valueListenable: themeMode,
       builder: (_, mode, __) => MaterialApp(
-        title: 'Кореш с района',
+        key: ValueKey(lang),
+        title: 'Kimaro',
+        locale: Locale(lang),
+        supportedLocales: [for (final c in kLangs.keys) Locale(c)],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         debugShowCheckedModeBanner: false,
         themeMode: mode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         home: const StartGate(),
+      ),
       ),
     );
   }
@@ -99,9 +109,9 @@ class _StartGateState extends State<StartGate> {
   String _explain(Object e) {
     final es = e.toString();
     if (e is TimeoutException || es.contains('SocketException') || es.contains('ClientException') || es.contains('Failed to fetch')) {
-      return 'Нет связи с сервером 😕\nПроверь интернет или VPN и жми «Ещё раз».';
+      return tr('Нет связи с сервером 😕\nПроверь интернет или VPN и жми «Ещё раз».');
     }
-    return 'Что-то пошло не так. Попробуй ещё раз.';
+    return tr('Что-то пошло не так. Попробуй ещё раз.');
   }
 
   @override
@@ -121,9 +131,9 @@ class _StartGateState extends State<StartGate> {
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: () => setState(() => _profile = _hasProfile(_uid!)),
-                    child: const Text('Ещё раз'),
+                    child: Text(tr('Ещё раз')),
                   ),
-                  TextButton(onPressed: () => supa.auth.signOut(), child: const Text('Выйти')),
+                  TextButton(onPressed: () => supa.auth.signOut(), child: Text(tr('Выйти'))),
                 ]),
               ),
             ),

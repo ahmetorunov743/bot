@@ -12,6 +12,7 @@ import 'support.dart';
 import 'theme.dart';
 import 'tts_player.dart';
 import 'visuals.dart';
+import 'i18n.dart';
 
 /// Возвращает true, если переписку стёрли (чату надо перезагрузиться).
 class SettingsScreen extends StatefulWidget {
@@ -23,7 +24,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _name = TextEditingController();
-  bool _mat = true;
+  bool _mat = false;
+  bool _pacan = false;
+  bool _fun = false;
   bool _loaded = false;
   bool _cleared = false;
   String _voice = 'm_low';
@@ -33,11 +36,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _samplePlaying;
   final _player = PcmPlayer();
 
-  static const _voices = [
-    ('m_low', 'Мужской низкий', Icons.man),
-    ('m_high', 'Мужской высокий', Icons.man_2),
-    ('f_low', 'Женский низкий', Icons.woman),
-    ('f_high', 'Женский высокий', Icons.woman_2),
+  static List<(String, String, IconData)> get _voices => [
+    ('m_low', tr('Мужской низкий'), Icons.man),
+    ('m_high', tr('Мужской высокий'), Icons.man_2),
+    ('f_low', tr('Женский низкий'), Icons.woman),
+    ('f_high', tr('Женский высокий'), Icons.woman_2),
   ];
 
   User get _user => supa.auth.currentUser!;
@@ -47,7 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     supa
         .from('profiles')
-        .select('name, mat, voice, model_pref, plan, plan_until, is_premium')
+        .select('name, mat, style_pacan, style_fun, voice, model_pref, plan, plan_until, is_premium')
         .eq('id', _user.id)
         .maybeSingle()
         .then((p) {
@@ -58,7 +61,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (plan == 'free' && p?['is_premium'] == true) plan = 'pro';
       setState(() {
         _name.text = (p?['name'] as String?) ?? '';
-        _mat = (p?['mat'] as bool?) ?? true;
+        _mat = (p?['mat'] as bool?) ?? false;
+        _pacan = (p?['style_pacan'] as bool?) ?? false;
+        _fun = (p?['style_fun'] as bool?) ?? false;
         _voice = (p?['voice'] as String?) ?? 'm_low';
         _modelPref = (p?['model_pref'] as String?) ?? 'best';
         _paid = plan != 'free';
@@ -76,20 +81,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (n.isEmpty) return;
     try {
       await supa.from('profiles').update({'name': n}).eq('id', _user.id);
-      _snack('Сохранил 👌');
+      _snack(tr('Сохранил 👌'));
     } catch (_) {
-      _snack('Не сохранилось');
+      _snack(tr('Не сохранилось'));
     }
   }
 
-  Future<void> _setMat(bool v) async {
-    setState(() => _mat = v);
+  Future<void> _setStyle(String col, bool v, void Function(bool) apply) async {
+    setState(() => apply(v));
     try {
-      await supa.from('profiles').update({'mat': v}).eq('id', _user.id);
+      await supa.from('profiles').update({col: v}).eq('id', _user.id);
     } catch (_) {
-      setState(() => _mat = !v);
-      _snack('Не сохранилось');
+      setState(() => apply(!v));
+      _snack(tr('Не сохранилось'));
     }
+  }
+
+  Future<void> _pickLang() async {
+    final code = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final e in kLangs.entries)
+            ListTile(
+              title: Text(e.value),
+              trailing: e.key == appLang.value ? const Icon(Icons.check, color: kAccent) : null,
+              onTap: () => Navigator.of(c).pop(e.key),
+            ),
+        ]),
+      ),
+    );
+    if (code == null || code == appLang.value) return;
+    try {
+      await supa.from('profiles').update({'lang': code}).eq('id', _user.id);
+    } catch (_) {}
+    await setLang(code);
   }
 
   @override
@@ -106,7 +133,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await supa.from('profiles').update({'voice': v}).eq('id', _user.id);
     } catch (_) {
       if (mounted) setState(() => _voice = old);
-      _snack('Не сохранилось');
+      _snack(tr('Не сохранилось'));
     }
   }
 
@@ -117,7 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await supa.from('profiles').update({'model_pref': v}).eq('id', _user.id);
     } catch (_) {
       if (mounted) setState(() => _modelPref = old);
-      _snack('Не сохранилось');
+      _snack(tr('Не сохранилось'));
     }
   }
 
@@ -133,7 +160,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _sampleLoading = v;
     });
     try {
-      final res = await supa.functions.invoke('tts', body: {'sample': v}).timeout(const Duration(seconds: 30));
+      final res = await supa.functions.invoke('tts', body: {'sample': v, 'lang': appLang.value}).timeout(const Duration(seconds: 30));
       final d = res.data as Map;
       if (!mounted || _sampleLoading != v) return;
       setState(() {
@@ -142,7 +169,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       });
       await _player.play(base64Decode(d['audio'] as String), (d['rate'] as num?)?.toInt() ?? 24000);
     } catch (_) {
-      if (mounted && _sampleLoading == v) _snack('Образец щас недоступен, попробуй позже');
+      if (mounted && _sampleLoading == v) _snack(tr('Образец щас недоступен, попробуй позже'));
     }
     if (mounted && (_samplePlaying == v || _sampleLoading == v)) {
       setState(() => _samplePlaying = _sampleLoading = null);
@@ -162,25 +189,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         icon: loading
             ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
             : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
-        label: Text(playing ? 'Стоп' : 'Прослушать'),
+        label: Text(playing ? tr('Стоп') : tr('Прослушать')),
       ),
     );
   }
 
   Widget _modelPicker() {
     if (!_paid) {
-      return const ListTile(
+      return ListTile(
         leading: Icon(Icons.bolt),
-        title: Text('Быстрая модель'),
-        subtitle: Text('На Free доступна только быстрая модель. Умная — в Plus и Pro.'),
+        title: Text(tr('Быстрая модель')),
+        subtitle: Text(tr('На Free доступна только быстрая модель. Умная — в Plus и Pro.')),
       );
     }
-    const opts = [
-      ('best', 'Кореш (Claude) — лучшая', 'Умный и надёжный, по умолчанию', Icons.auto_awesome),
-      ('fast', 'Кореш — быстрая', 'Отвечает шустрее, тратит меньше', Icons.bolt),
+    final opts = [
+      ('best', tr('Кореш (Claude) — лучшая'), tr('Умный и надёжный, по умолчанию'), Icons.auto_awesome),
+      ('fast', tr('Кореш — быстрая'), tr('Отвечает шустрее, тратит меньше'), Icons.bolt),
       ('gpt', 'GPT', 'OpenAI', Icons.psychology),
       ('grok', 'Grok', 'xAI', Icons.rocket_launch),
-      ('deepseek', 'DeepSeek', 'Сильный в коде и математике, дешёвый', Icons.calculate),
+      ('deepseek', 'DeepSeek', tr('Сильный в коде и математике, дешёвый'), Icons.calculate),
       ('nova', 'Amazon Nova', 'Amazon', Icons.cloud),
       ('nemotron', 'NVIDIA Nemotron', 'NVIDIA', Icons.memory),
       ('qwen', 'Qwen', 'Alibaba', Icons.translate),
@@ -197,10 +224,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             selected: _modelPref == o.$1,
             onTap: () => _setModel(o.$1),
           ),
-        const Padding(
+        Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Text(
-            'Другие модели работают через OpenRouter. Характер Кореша тот же. Если модель недоступна — ответит Claude.',
+            tr('Другие модели работают через OpenRouter. Характер Кореша тот же. Если модель недоступна — ответит Claude.'),
             style: TextStyle(fontSize: 12),
           ),
         ),
@@ -215,7 +242,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text(title),
         content: Text(body),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(yes, style: const TextStyle(color: Colors.redAccent))),
         ],
       ),
@@ -224,26 +251,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _clear() async {
-    if (!await _confirm('Стереть переписку?', 'Все чаты и сообщения удалятся насовсем.', 'Стереть')) return;
+    if (!await _confirm(tr('Стереть переписку?'), tr('Все чаты и сообщения удалятся насовсем.'), tr('Стереть'))) return;
     try {
       await supa.from('conversations').delete().eq('user_id', _user.id); // сообщения удалятся каскадом
       _cleared = true;
-      _snack('Переписка стёрта');
+      _snack(tr('Переписка стёрта'));
     } catch (_) {
-      _snack('Не получилось, попробуй ещё раз');
+      _snack(tr('Не получилось, попробуй ещё раз'));
     }
   }
 
   Future<void> _logout() async {
-    if (!await _confirm('Выйти из аккаунта?', 'Переписка останется в аккаунте — зайдёшь снова и всё будет на месте.', 'Выйти')) return;
+    if (!await _confirm(tr('Выйти из аккаунта?'), tr('Переписка останется в аккаунте — зайдёшь снова и всё будет на месте.'), tr('Выйти'))) return;
     if (!mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst);
     await supa.auth.signOut();
   }
 
   Future<void> _deleteAccount() async {
-    if (!await _confirm('Удалить аккаунт?',
-        'Удалится аккаунт, все чаты, заметки Кореша о тебе и подключённые плагины. Это нельзя отменить.', 'Удалить навсегда')) {
+    if (!await _confirm(tr('Удалить аккаунт?'),
+        tr('Удалится аккаунт, все чаты, заметки Кореша о тебе и подключённые плагины. Это нельзя отменить.'), tr('Удалить навсегда'))) {
       return;
     }
     try {
@@ -252,7 +279,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Navigator.of(context).popUntil((r) => r.isFirst);
       await supa.auth.signOut();
     } catch (_) {
-      _snack('Не получилось удалить. Попробуй позже.');
+      _snack(tr('Не получилось удалить. Попробуй позже.'));
     }
   }
 
@@ -265,10 +292,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           width: double.infinity,
           child: SegmentedButton<ThemeMode>(
             showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: ThemeMode.system, label: Text('Системная'), icon: Icon(Icons.brightness_auto_outlined)),
-              ButtonSegment(value: ThemeMode.light, label: Text('Светлая'), icon: Icon(Icons.light_mode_outlined)),
-              ButtonSegment(value: ThemeMode.dark, label: Text('Тёмная'), icon: Icon(Icons.dark_mode_outlined)),
+            segments: [
+              ButtonSegment(value: ThemeMode.system, label: Text(tr('Системная')), icon: Icon(Icons.brightness_auto_outlined)),
+              ButtonSegment(value: ThemeMode.light, label: Text(tr('Светлая')), icon: Icon(Icons.light_mode_outlined)),
+              ButtonSegment(value: ThemeMode.dark, label: Text(tr('Тёмная')), icon: Icon(Icons.dark_mode_outlined)),
             ],
             selected: {mode},
             onSelectionChanged: (s) => setThemeMode(s.first),
@@ -288,13 +315,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Настройки', style: TextStyle(fontWeight: FontWeight.w600)),
+          title: Text(tr('Настройки'), style: TextStyle(fontWeight: FontWeight.w600)),
           leading: IconButton(icon: const Icon(Icons.arrow_back_ios_new), onPressed: () => Navigator.of(context).pop(_cleared)),
         ),
         body: !_loaded
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.only(top: 8), children: [
-                IosSection(header: 'Профиль', children: [
+                IosSection(header: tr('Профиль'), children: [
                   ListTile(
                     leading: CircleAvatar(
                       backgroundColor: kAccent,
@@ -304,73 +331,96 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: TextField(
                       controller: _name,
                       maxLength: 40,
-                      decoration: const InputDecoration(
-                          hintText: 'Как тебя звать', counterText: '', filled: false, isDense: true, contentPadding: EdgeInsets.zero),
+                      decoration: InputDecoration(
+                          hintText: tr('Как тебя звать'), counterText: '', filled: false, isDense: true, contentPadding: EdgeInsets.zero),
                       onSubmitted: (_) => _saveName(),
                     ),
                     subtitle: Text(_user.email ?? '', style: TextStyle(color: k.muted)),
-                    trailing: TextButton(onPressed: _saveName, child: const Text('Сохранить')),
+                    trailing: TextButton(onPressed: _saveName, child: Text(tr('Сохранить'))),
                   ),
                 ]),
-                IosSection(header: 'Подписка', children: [
+                IosSection(header: tr('Подписка'), children: [
                   IosTile(
                     icon: Icons.workspace_premium,
                     color: kAccent,
-                    title: 'Подписка: Free, Plus, Pro',
+                    title: tr('Подписка: Free, Plus, Pro'),
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionScreen())),
                   ),
                 ]),
-                IosSection(header: 'Общение', children: [
+                IosSection(header: tr('Общение'), footer: tr('По умолчанию Kimaro — вежливый ассистент. На серьёзные темы он всегда отвечает серьёзно.'), children: [
+                  SwitchListTile(
+                    value: _pacan,
+                    onChanged: (v) => _setStyle('style_pacan', v, (x) => _pacan = x),
+                    secondary: _icon(Icons.sports_mma, const Color(0xFF5856D6)),
+                    title: Text(tr('Режим «Пацан»')),
+                    subtitle: Text(tr('Общается по-свойски, на «ты», как друг')),
+                  ),
                   SwitchListTile(
                     value: _mat,
-                    onChanged: _setMat,
+                    onChanged: (v) => _setStyle('mat', v, (x) => _mat = x),
                     secondary: _icon(Icons.local_fire_department, kOrange),
-                    title: const Text('Можно с матом'),
+                    title: Text(tr('Режим «Грубый» (18+)')),
+                    subtitle: Text(tr('Можно с матом и подколами')),
+                  ),
+                  SwitchListTile(
+                    value: _fun,
+                    onChanged: (v) => _setStyle('style_fun', v, (x) => _fun = x),
+                    secondary: _icon(Icons.celebration, const Color(0xFFFF2D55)),
+                    title: Text(tr('Режим «Весёлый»')),
+                    subtitle: Text(tr('Больше шуток и лёгкости')),
                   ),
                   IosTile(
                     icon: Icons.extension,
                     color: const Color(0xFF5856D6),
-                    title: 'Плагины',
+                    title: tr('Плагины'),
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen())),
                   ),
                 ]),
                 IosSection(
-                  header: 'Голос Кореша',
+                  header: tr('Голос Кореша'),
                   footer: _paid
-                      ? 'Этим голосом Кореш читает ответы и говорит в звонке. Озвучка — ElevenLabs.'
-                      : 'Этим голосом Кореш читает ответы и говорит в звонке. На Free голос от Gemini, премиальный ElevenLabs — в Plus и Pro.',
+                      ? tr('Этим голосом Кореш читает ответы и говорит в звонке. Озвучка — ElevenLabs.')
+                      : tr('Этим голосом Кореш читает ответы и говорит в звонке. На Free голос от Gemini, премиальный ElevenLabs — в Plus и Pro.'),
                   children: [for (final v in _voices) _voiceTile(v)],
                 ),
                 IosSection(
-                  header: 'Модель ИИ',
-                  footer: _paid ? 'Лучшая — умнее, быстрая — отвечает шустрее.' : null,
+                  header: tr('Модель ИИ'),
+                  footer: _paid ? tr('Лучшая — умнее, быстрая — отвечает шустрее.') : null,
                   children: [_modelPicker()],
                 ),
-                IosSection(header: 'Оформление', children: [_themePicker()]),
-                IosSection(header: 'Помощь', children: [
-                  IosTile(icon: Icons.support_agent, color: const Color(0xFF30B0C7), title: 'Техподдержка',
+                IosSection(header: tr('Оформление'), children: [
+                  _themePicker(),
+                  IosTile(
+                    icon: Icons.language,
+                    color: const Color(0xFF007AFF),
+                    title: '${tr('Язык')} · ${kLangs[appLang.value]}',
+                    onTap: _pickLang,
+                  ),
+                ]),
+                IosSection(header: tr('Помощь'), children: [
+                  IosTile(icon: Icons.support_agent, color: const Color(0xFF30B0C7), title: tr('Техподдержка'),
                       onTap: () => showSupportSheet(context)),
                 ]),
-                IosSection(header: 'Документы', children: [
-                  IosTile(icon: Icons.privacy_tip, color: const Color(0xFF34C759), title: 'Политика конфиденциальности',
+                IosSection(header: tr('Документы'), children: [
+                  IosTile(icon: Icons.privacy_tip, color: const Color(0xFF34C759), title: tr('Политика конфиденциальности'),
                       onTap: () => openLegal(context, LegalDoc.privacy)),
-                  IosTile(icon: Icons.description, color: const Color(0xFF007AFF), title: 'Условия использования',
+                  IosTile(icon: Icons.description, color: const Color(0xFF007AFF), title: tr('Условия использования'),
                       onTap: () => openLegal(context, LegalDoc.terms)),
-                  IosTile(icon: Icons.business, color: const Color(0xFF16223D), title: 'О компании',
+                  IosTile(icon: Icons.business, color: const Color(0xFF16223D), title: tr('О компании'),
                       onTap: () => openLegal(context, LegalDoc.about)),
                 ]),
-                IosSection(header: 'Данные', children: [
-                  IosTile(icon: Icons.delete_sweep, color: Colors.orange, title: 'Стереть переписку', onTap: _clear),
-                  IosTile(icon: Icons.logout, color: Colors.grey, title: 'Выйти из аккаунта', onTap: _logout),
-                  IosTile(icon: Icons.person_remove, color: Colors.redAccent, title: 'Удалить аккаунт', danger: true, onTap: _deleteAccount),
+                IosSection(header: tr('Данные'), children: [
+                  IosTile(icon: Icons.delete_sweep, color: Colors.orange, title: tr('Стереть переписку'), onTap: _clear),
+                  IosTile(icon: Icons.logout, color: Colors.grey, title: tr('Выйти из аккаунта'), onTap: _logout),
+                  IosTile(icon: Icons.person_remove, color: Colors.redAccent, title: tr('Удалить аккаунт'), danger: true, onTap: _deleteAccount),
                 ]),
                 const SizedBox(height: 8),
                 Center(
                   child: Column(children: [
                     const OrvenaLogo(size: 26),
                     const SizedBox(height: 8),
-                    Text('Кореш с района', style: TextStyle(color: k.muted, fontWeight: FontWeight.w600)),
-                    Text('$appChannel-версия $appVersion', style: TextStyle(color: k.muted, fontSize: 13)),
+                    Text(tr('Кореш с района'), style: TextStyle(color: k.muted, fontWeight: FontWeight.w600)),
+                    Text(tr('{0}-версия {1}', [appChannel, appVersion]), style: TextStyle(color: k.muted, fontSize: 13)),
                     Text('© 2026 Orvena Digital', style: TextStyle(color: k.muted, fontSize: 12)),
                     const SizedBox(height: 32),
                   ]),

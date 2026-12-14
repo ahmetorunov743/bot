@@ -2,20 +2,21 @@ import 'package:flutter/material.dart';
 
 import 'main.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
-const _messageCats = {
-  'rude': 'Грубит / оскорбляет',
-  'wrong': 'Ошибается / врёт',
-  'dangerous': 'Опасный совет',
-  'misunderstood': 'Не понял меня',
-  'other': 'Другое',
+Map<String, String> get _messageCats => {
+  'rude': tr('Грубит / оскорбляет'),
+  'wrong': tr('Ошибается / врёт'),
+  'dangerous': tr('Опасный совет'),
+  'misunderstood': tr('Не понял меня'),
+  'other': tr('Другое'),
 };
-const _supportCats = {
-  'bug': 'Баг в приложении',
-  'voice': 'Голос / звонок',
-  'payment': 'Оплата / подписка',
-  'idea': 'Идея',
-  'support': 'Другой вопрос',
+Map<String, String> get _supportCats => {
+  'bug': tr('Баг в приложении'),
+  'voice': tr('Голос / звонок'),
+  'payment': tr('Оплата / подписка'),
+  'idea': tr('Идея'),
+  'support': tr('Другой вопрос'),
 };
 
 /// Жалоба на ответ кореша (messageId) или обращение в техподдержку (без него).
@@ -34,10 +35,10 @@ Future<void> showSupportSheet(BuildContext context, {int? messageId, String? cat
       builder: (ctx, set) => Padding(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(messageId != null ? 'Что не так с ответом?' : 'Техподдержка',
+          Text(messageId != null ? tr('Что не так с ответом?') : tr('Техподдержка'),
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
           const SizedBox(height: 4),
-          Text(messageId != null ? 'Жалобу увидит команда и поправит кореша.' : 'Опиши проблему — ответим и починим.',
+          Text(messageId != null ? tr('Жалобу увидит команда и поправит кореша.') : tr('Опиши проблему — ответим и починим.'),
               style: TextStyle(color: KColors.of(ctx).muted)),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -50,7 +51,7 @@ Future<void> showSupportSheet(BuildContext context, {int? messageId, String? cat
             maxLength: 2000,
             minLines: 2,
             maxLines: 6,
-            decoration: InputDecoration(hintText: messageId != null ? 'Подробнее (необязательно)' : 'Что случилось?'),
+            decoration: InputDecoration(hintText: messageId != null ? tr('Подробнее (необязательно)') : tr('Что случилось?')),
           ),
           const SizedBox(height: 8),
           SizedBox(
@@ -61,7 +62,7 @@ Future<void> showSupportSheet(BuildContext context, {int? messageId, String? cat
                   : () async {
                       final text = comment.text.trim();
                       if (messageId == null && text.isEmpty) {
-                        messenger.showSnackBar(const SnackBar(content: Text('Напиши пару слов, что случилось')));
+                        messenger.showSnackBar(SnackBar(content: Text(tr('Напиши пару слов, что случилось'))));
                         return;
                       }
                       set(() => sending = true);
@@ -75,13 +76,13 @@ Future<void> showSupportSheet(BuildContext context, {int? messageId, String? cat
                         });
                         if (ctx.mounted) Navigator.pop(ctx);
                         messenger.showSnackBar(SnackBar(
-                            content: Text(messageId != null ? 'Жалоба отправлена, разберёмся 🤝' : 'Отправил в поддержку, ответим 🤝')));
+                            content: Text(messageId != null ? tr('Жалоба отправлена, разберёмся 🤝') : tr('Отправил в поддержку, ответим 🤝'))));
                       } catch (_) {
                         set(() => sending = false);
-                        messenger.showSnackBar(const SnackBar(content: Text('Не отправилось. Попробуй позже')));
+                        messenger.showSnackBar(SnackBar(content: Text(tr('Не отправилось. Попробуй позже'))));
                       }
                     },
-              child: Text(sending ? 'Отправляю…' : 'Отправить'),
+              child: Text(sending ? tr('Отправляю…') : tr('Отправить')),
             ),
           ),
         ]),

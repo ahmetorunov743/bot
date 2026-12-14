@@ -200,12 +200,29 @@ async function ask(model: string, system: string, messages: CMsg[], maxTokens: n
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const TITLE_PROMPT =
-  "Придумай название для чата по его началу: 3–5 слов, по-русски, без кавычек, без точки в конце, без эмодзи. Ответь только названием.";
+  "Придумай название для чата по его началу: 3–5 слов, на языке, на котором пишет юзер, без кавычек, без точки в конце, без эмодзи. Ответь только названием.";
+
+// Запасные ответы на языке приложения юзера
+const CANNED: Record<string, Record<string, string>> = {
+  lost: {
+    en: "I got tangled up in the tools. Could you ask a bit more specifically?",
+    ru: "Запутался в инструментах. Спроси, пожалуйста, чуть конкретнее.",
+    ar: "تشابكت الأدوات عندي. هل يمكنك السؤال بشكل أدق؟",
+    hi: "मैं टूल्स में उलझ गया। क्या आप थोड़ा और साफ़ पूछ सकते हैं?",
+  },
+  refuse: {
+    en: "Sorry, I can't help with that. Let's talk about something else.",
+    ru: "Извини, с этим я не помогу. Давай о чём-нибудь другом.",
+    ar: "عذرًا، لا أستطيع المساعدة في ذلك. لنتحدث عن شيء آخر.",
+    hi: "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकता। किसी और बारे में बात करें।",
+  },
+};
+const canned = (k: string, lang: string | null | undefined) => CANNED[k][lang ?? ""] ?? CANNED[k].en;
 
 async function makeTitle(userText: string, reply: string): Promise<string | null> {
   const raw = await ask(MODEL_FREE, TITLE_PROMPT, [{
     role: "user",
-    content: `Юзер: ${userText.slice(0, 1000)}\nКореш: ${reply.slice(0, 1000)}`,
+    content: `Юзер: ${userText.slice(0, 1000)}\nKimaro: ${reply.slice(0, 1000)}`,
   }], 60);
   if (!raw) return null;
   const t = raw.split("\n")[0].replace(/["«»“”.]/g, "").trim();
@@ -350,7 +367,7 @@ Deno.serve(withCors(async (req) => {
     const maxReply = paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     const ghToken = await getUserToken(admin, userId).catch(() => null);
     const known = await factsFor(admin, text).catch(() => "");
-    const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + toolsPrompt() +
+    const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
       (ghToken ? GH_TOOLS_PROMPT : "") + known;
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
@@ -401,7 +418,7 @@ Deno.serve(withCors(async (req) => {
     // Если модель так и не ответила текстом — не показываем служебную строку
     if (reply && (parseToolCall(reply) || parseBuiltinCall(reply))) {
       reply = reply.replace(/<<(tool|github)[\s\S]*?>>/g, "").trim() ||
-        "Брат, закопался в инструментах и запутался. Спроси чуть конкретнее.";
+        canned("lost", profile.lang);
     }
   } catch (e) {
     console.error("anthropic error", e);
@@ -411,7 +428,7 @@ Deno.serve(withCors(async (req) => {
     }
     return json({ error: "ai", reply: "Бля, брат, связь барахлит. Повтори через минутку." }, 502);
   }
-  if (!reply) reply = "Не, брат, в это я не впрягаюсь. Давай о чём-нибудь другом.";
+  if (!reply) reply = canned("refuse", profile.lang);
   // Картинки — служебной строкой, приложение покажет их под ответом
   if (images.length) reply += "\n\n" + images.map((p) => `[[img:${p}]]`).join("\n");
   if (docs.length) reply += "\n\n" + docs.map((d) => `[[doc:${d.path}|${d.name}]]`).join("\n");
@@ -467,7 +484,7 @@ Deno.serve(withCors(async (req) => {
   // 6. Раз в N сообщений обновляем память (не задерживая ответ)
   if (used % FACTS_EVERY === 0) {
     const recent = [...history.slice(-20), { role: "user", content: markersToText(savedText) }, { role: "assistant", content: reply }]
-      .map((m) => `${m.role === "user" ? "Он" : "Кореш"}: ${m.content}`)
+      .map((m) => `${m.role === "user" ? "Он" : "Kimaro"}: ${m.content}`)
       .join("\n");
     const job = ask(MODEL_FREE, FACTS_PROMPT, [{
       role: "user",

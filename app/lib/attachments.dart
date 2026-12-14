@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'main.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 const kMaxAttachments = 5;
 const _maxBytes = 20 * 1024 * 1024;
@@ -123,13 +124,13 @@ Future<List<PendingAtt>> pickAttachments(BuildContext context, {required int roo
         }
     }
   } catch (_) {
-    onError('Не смог открыть файлы. Проверь разрешения приложения.');
+    onError(tr('Не смог открыть файлы. Проверь разрешения приложения.'));
     return out;
   }
   if (skipped > 0) {
     onError(choice == 'video'
-        ? 'Видео до 14 МБ, брат (это где-то минута). Обрежь и кидай.'
-        : 'Часть файлов не влезла: до $kMaxAttachments штук, до 20 МБ, только фото, PDF, Word, текст и код.');
+        ? tr('Видео до 14 МБ, брат (это где-то минута). Обрежь и кидай.')
+        : tr('Часть файлов не влезла: до {0} штук, до 20 МБ, только фото, PDF, Word, текст и код.', [kMaxAttachments]));
   }
   return out;
 }
@@ -143,10 +144,10 @@ class _AttachSheet extends StatelessWidget {
     final k = KColors.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final items = [
-      if (!kIsWeb) ('camera', Icons.photo_camera_rounded, 'Камера', const [Color(0xFFFFB300), Color(0xFFFF5A36)]),
-      ('photo', Icons.photo_library_rounded, 'Фото', const [Color(0xFFFF6FB5), Color(0xFF9B5CFF)]),
-      ('video', Icons.videocam_rounded, 'Видео', const [Color(0xFFFF5A36), Color(0xFFE0245E)]),
-      ('file', Icons.description_rounded, 'Файл', const [Color(0xFF3FA9FF), Color(0xFF2F6BFF)]),
+      if (!kIsWeb) ('camera', Icons.photo_camera_rounded, tr('Камера'), const [Color(0xFFFFB300), Color(0xFFFF5A36)]),
+      ('photo', Icons.photo_library_rounded, tr('Фото'), const [Color(0xFFFF6FB5), Color(0xFF9B5CFF)]),
+      ('video', Icons.videocam_rounded, tr('Видео'), const [Color(0xFFFF5A36), Color(0xFFE0245E)]),
+      ('file', Icons.description_rounded, tr('Файл'), const [Color(0xFF3FA9FF), Color(0xFF2F6BFF)]),
     ];
     return SafeArea(
       child: Container(
@@ -163,9 +164,9 @@ class _AttachSheet extends StatelessWidget {
             child: Container(width: 40, height: 4, decoration: BoxDecoration(color: k.muted.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(2))),
           ),
           const SizedBox(height: 16),
-          const Text('Прикрепить', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+          Text(tr('Прикрепить'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
           const SizedBox(height: 4),
-          Text('Кореш глянет и разберётся: фото, видео, PDF, Word, код', style: TextStyle(color: k.muted, fontSize: 13)),
+          Text(tr('Кореш глянет и разберётся: фото, видео, PDF, Word, код'), style: TextStyle(color: k.muted, fontSize: 13)),
           const SizedBox(height: 20),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -186,7 +187,7 @@ class _AttachSheet extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  room < kMaxAttachments ? 'Можно добавить ещё $room · до 20 МБ, видео до 14 МБ' : 'До $kMaxAttachments файлов · до 20 МБ, видео до 14 МБ · видишь только ты',
+                  room < kMaxAttachments ? tr('Можно добавить ещё {0} · до 20 МБ, видео до 14 МБ', [room]) : tr('До {0} файлов · до 20 МБ, видео до 14 МБ · видишь только ты', [kMaxAttachments]),
                   style: TextStyle(color: k.muted, fontSize: 12),
                 ),
               ),
@@ -331,7 +332,7 @@ class _FileChip extends StatelessWidget {
         Expanded(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-            Text(kindOf(ext) == AttKind.video ? 'Видео' : ext.toUpperCase(), style: TextStyle(color: k.muted, fontSize: 11)),
+            Text(kindOf(ext) == AttKind.video ? tr('Видео') : ext.toUpperCase(), style: TextStyle(color: k.muted, fontSize: 11)),
           ]),
         ),
       ]),

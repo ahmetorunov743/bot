@@ -10,6 +10,7 @@ import 'legal.dart';
 import 'main.dart';
 import 'theme.dart';
 import 'visuals.dart';
+import 'i18n.dart';
 
 /// Вход / регистрация по почте и паролю. Сессия хранится на устройстве — второй раз вводить не надо.
 class AuthScreen extends StatefulWidget {
@@ -33,7 +34,7 @@ class _AuthScreenState extends State<AuthScreen> {
   // Сюда ведут письма (подтверждение почты, сброс пароля) — и с сайта, и из APK, а не на localhost
   static const _redirect = 'https://ahmetorunov743.github.io/bot/';
   // Куда соцсеть вернёт в приложение на телефоне (этот адрес ловит AndroidManifest)
-  static const _appRedirect = 'com.koreshsrayona.koresh://login-callback/';
+  static const _appRedirect = 'com.orvena.kimaro://login-callback/';
 
   /// Какие входы через соцсети включены на сервере (google, github)
   Set<String> _providers = {};
@@ -57,7 +58,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _oauth(OAuthProvider p, String id, String title) async {
     if (!_providers.contains(id)) {
       setState(() {
-        _error = 'Вход через $title скоро включим. Пока заходи по почте.';
+        _error = tr('Вход через {0} скоро включим. Пока заходи по почте.', [title]);
         _info = null;
       });
       return;
@@ -74,7 +75,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } on AuthException catch (e) {
       setState(() => _error = _explain(e));
     } catch (_) {
-      setState(() => _error = 'Не открылся вход через $title. Попробуй ещё раз.');
+      setState(() => _error = tr('Не открылся вход через {0}. Попробуй ещё раз.', [title]));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -99,7 +100,7 @@ class _AuthScreenState extends State<AuthScreen> {
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               SizedBox(width: 22, child: Center(child: icon)),
               const SizedBox(width: 10),
-              Text('Войти через $title', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+              Text(tr('Войти через {0}', [title]), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
             ]),
           ),
         ),
@@ -109,13 +110,13 @@ class _AuthScreenState extends State<AuthScreen> {
 
   String? _validate() {
     final e = _email.text.trim();
-    if (!_emailRe.hasMatch(e) || e.length > 254) return 'Проверь почту, брат — что-то не то.';
-    if (_pass.text.length < 8) return 'Пароль минимум 8 символов.';
-    if (_pass.text.length > 72) return 'Пароль слишком длинный (макс. 72).';
+    if (!_emailRe.hasMatch(e) || e.length > 254) return tr('Проверь почту, брат — что-то не то.');
+    if (_pass.text.length < 8) return tr('Пароль минимум 8 символов.');
+    if (_pass.text.length > 72) return tr('Пароль слишком длинный (макс. 72).');
     if (_signup && !RegExp(r'(?=.*[A-Za-zА-Яа-я])(?=.*\d)').hasMatch(_pass.text)) {
-      return 'В пароле нужны и буквы, и цифры.';
+      return tr('В пароле нужны и буквы, и цифры.');
     }
-    if (_signup && !_agree) return 'Нужно принять условия и политику.';
+    if (_signup && !_agree) return tr('Нужно принять условия и политику.');
     return null;
   }
 
@@ -137,7 +138,7 @@ class _AuthScreenState extends State<AuthScreen> {
           emailRedirectTo: _redirect,
         );
         if (res.session == null) {
-          setState(() => _info = 'Отправил письмо на ${_email.text.trim()}. Подтверди почту и заходи.');
+          setState(() => _info = tr('Отправил письмо на {0}. Подтверди почту и заходи.', [_email.text.trim()]));
         }
       } else {
         await supa.auth.signInWithPassword(email: _email.text.trim(), password: _pass.text);
@@ -146,7 +147,7 @@ class _AuthScreenState extends State<AuthScreen> {
     } on AuthException catch (e) {
       setState(() => _error = _explain(e));
     } catch (_) {
-      setState(() => _error = 'Нет связи с сервером. Проверь интернет.');
+      setState(() => _error = tr('Нет связи с сервером. Проверь интернет.'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -154,19 +155,19 @@ class _AuthScreenState extends State<AuthScreen> {
 
   String _explain(AuthException e) {
     final m = e.message.toLowerCase();
-    if (m.contains('invalid login')) return 'Неверная почта или пароль.'; // не говорим, что именно — чтобы не палить аккаунты
-    if (m.contains('not confirmed')) return 'Почта не подтверждена. Глянь письмо (и папку «Спам»).';
-    if (m.contains('already registered') || m.contains('already been registered')) return 'Такая почта уже есть. Жми «Войти».';
-    if (m.contains('weak') || m.contains('pwned') || m.contains('leaked')) return 'Пароль слишком простой или уже где-то утёк. Придумай другой.';
-    if (e.statusCode == '429' || m.contains('rate limit')) return 'Слишком много попыток. Подожди пару минут.';
-    if (m.contains('signups not allowed')) return 'Регистрация сейчас закрыта.';
-    return 'Не вышло: ${e.message}';
+    if (m.contains('invalid login')) return tr('Неверная почта или пароль.'); // не говорим, что именно — чтобы не палить аккаунты
+    if (m.contains('not confirmed')) return tr('Почта не подтверждена. Глянь письмо (и папку «Спам»).');
+    if (m.contains('already registered') || m.contains('already been registered')) return tr('Такая почта уже есть. Жми «Войти».');
+    if (m.contains('weak') || m.contains('pwned') || m.contains('leaked')) return tr('Пароль слишком простой или уже где-то утёк. Придумай другой.');
+    if (e.statusCode == '429' || m.contains('rate limit')) return tr('Слишком много попыток. Подожди пару минут.');
+    if (m.contains('signups not allowed')) return tr('Регистрация сейчас закрыта.');
+    return tr('Не вышло: {0}', [e.message]);
   }
 
   Future<void> _reset() async {
     final e = _email.text.trim();
     if (!_emailRe.hasMatch(e)) {
-      setState(() => _error = 'Впиши почту, на неё пришлю ссылку для сброса.');
+      setState(() => _error = tr('Впиши почту, на неё пришлю ссылку для сброса.'));
       return;
     }
     setState(() => _busy = true);
@@ -177,7 +178,7 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() {
         _busy = false;
         _error = null;
-        _info = 'Если такой аккаунт есть — письмо для сброса пароля уже летит.';
+        _info = tr('Если такой аккаунт есть — письмо для сброса пароля уже летит.');
       });
     }
   }
@@ -199,9 +200,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 children: [
                   const Center(child: KoreshOrb(size: 92)),
                   const SizedBox(height: 18),
-                  const Text('Кореш с района', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+                  Text(tr('Кореш с района'), textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 6),
-                  Text(_signup ? 'Заводи аккаунт — и погнали' : 'С возвращением, брат',
+                  Text(_signup ? tr('Заводи аккаунт — и погнали') : tr('С возвращением, брат'),
                       textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 16)),
                   const SizedBox(height: 26),
                   _social(
@@ -219,7 +220,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Expanded(child: Divider(color: k.muted.withValues(alpha: 0.3))),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('или по почте', style: TextStyle(color: k.muted, fontSize: 13)),
+                        child: Text(tr('или по почте'), style: TextStyle(color: k.muted, fontSize: 13)),
                       ),
                       Expanded(child: Divider(color: k.muted.withValues(alpha: 0.3))),
                     ]),
@@ -230,7 +231,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     autofillHints: const [AutofillHints.email],
                     autocorrect: false,
                     maxLength: 254,
-                    decoration: const InputDecoration(hintText: 'Почта', counterText: '', prefixIcon: Icon(Icons.mail_outline)),
+                    decoration: InputDecoration(hintText: tr('Почта'), counterText: '', prefixIcon: Icon(Icons.mail_outline)),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -240,7 +241,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     maxLength: 72,
                     onSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
-                      hintText: 'Пароль',
+                      hintText: tr('Пароль'),
                       counterText: '',
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
@@ -257,15 +258,15 @@ class _AuthScreenState extends State<AuthScreen> {
                       contentPadding: EdgeInsets.zero,
                       activeColor: kAccent,
                       title: Wrap(children: [
-                        const Text('Мне есть 18, я принимаю '),
+                        Text(tr('Мне есть 18, я принимаю ')),
                         GestureDetector(
                           onTap: () => openLegal(context, LegalDoc.terms),
-                          child: const Text('условия', style: TextStyle(color: kOrange)),
+                          child: Text(tr('условия'), style: TextStyle(color: kOrange)),
                         ),
-                        const Text(' и '),
+                        Text(tr(' и ')),
                         GestureDetector(
                           onTap: () => openLegal(context, LegalDoc.privacy),
-                          child: const Text('политику конфиденциальности', style: TextStyle(color: kOrange)),
+                          child: Text(tr('политику конфиденциальности'), style: TextStyle(color: kOrange)),
                         ),
                       ]),
                     ),
@@ -284,7 +285,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     onPressed: _busy ? null : _submit,
                     child: _busy
                         ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
-                        : Text(_signup ? 'Создать аккаунт' : 'Войти'),
+                        : Text(_signup ? tr('Создать аккаунт') : tr('Войти')),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
@@ -293,13 +294,13 @@ class _AuthScreenState extends State<AuthScreen> {
                           _error = null;
                           _info = null;
                         }),
-                    child: Text(_signup ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться'),
+                    child: Text(_signup ? tr('Уже есть аккаунт? Войти') : tr('Нет аккаунта? Зарегистрироваться')),
                   ),
                   if (!_signup)
-                    TextButton(onPressed: _busy ? null : _reset, child: Text('Забыл пароль', style: TextStyle(color: k.muted))),
+                    TextButton(onPressed: _busy ? null : _reset, child: Text(tr('Забыл пароль'), style: TextStyle(color: k.muted))),
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text('Входя через Google или GitHub, ты подтверждаешь, что тебе есть 18, и принимаешь условия и политику конфиденциальности.',
+                    child: Text(tr('Входя через Google или GitHub, ты подтверждаешь, что тебе есть 18, и принимаешь условия и политику конфиденциальности.'),
                         textAlign: TextAlign.center, style: TextStyle(color: k.muted, fontSize: 12)),
                   ),
                   const SizedBox(height: 24),

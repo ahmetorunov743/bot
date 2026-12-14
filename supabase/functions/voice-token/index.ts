@@ -21,7 +21,7 @@ const CALL_MINUTES = 10; // одно соединение Live живёт ~10 м
 const MAX_TURNS = 200;
 const MAX_TURN_CHARS = 4000;
 const PREPAID_MIN = 2; // платным списываем 2 минуты сразу, остальное — по факту при сохранении
-const CONTEXT_MESSAGES = 20; // сколько последних сообщений чата кореш помнит в звонке
+const CONTEXT_MESSAGES = 20; // сколько последних сообщений чата собеседник помнит в звонке
 const CONTEXT_CHARS = 8000;
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -34,14 +34,14 @@ const VOICE_RULES = `
 
 ## Ты сейчас говоришь голосом (созвон)
 - Это живой звонок: отвечай коротко, 1–3 фразы, как по телефону. Без списков, markdown и эмодзи.
-- Говори по-русски (если кореш перешёл на другой язык — подстройся).
+- Говори на языке собеседника; если он перешёл на другой язык — сразу подстройся.
 - Если тебя перебили — не обижайся, сразу замолкай, слушай и отвечай на новое.
-- НЕ начинай разговор первым и НЕ здоровайся сам: молчи, пока кореш не заговорит.
+- НЕ начинай разговор первым и НЕ здоровайся сам: молчи, пока собеседник не заговорит.
 - Звонок — продолжение вашей переписки, а не новое знакомство. Если ниже есть история чата, не здоровайся
   заново и не спрашивай «как ты», будто вы давно не виделись. Ответь на то, что он сказал, и, если к месту,
   сам вспомни последнюю тему (например: «Ну что, разобрался с тем, о чём писали, или ещё нет?»).
-- Если кореш просит закончить звонок («отключайся», «клади трубку», «всё, пока», «давай, до связи») —
-  коротко попрощайся одной фразой («Давай, брат, пока-пока!», «До связи!», «Увидимся!») и сразу вызови функцию end_call.
+- Если собеседник просит закончить звонок («отключайся», «клади трубку», «всё, пока», «давай, до связи») —
+  коротко попрощайся одной фразой («До связи!», «Увидимся!», «Пока!» — на его языке) и сразу вызови функцию end_call.
   Не вызывай end_call, если он просто сказал «пока» посреди мысли или прощается не с тобой.`;
 
 // CORS: только наш сайт на GitHub Pages (+ доп. из env ALLOWED_ORIGINS через запятую).
@@ -97,7 +97,7 @@ Deno.serve(withCors(async (req) => {
   if (body.action !== "token") return json({ error: "action" }, 400);
 
   // 1. Профиль и лимиты (те же счётчики, что у текста: звонок = 1 сообщение)
-  const { data: profile } = await admin.from("profiles").select("name, mat, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
+  const { data: profile } = await admin.from("profiles").select("name, mat, style_pacan, style_fun, lang, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован. Вопросы — в техподдержку." }, 403);
   const plan: Plan = planOf(profile);
@@ -138,7 +138,7 @@ Deno.serve(withCors(async (req) => {
     convRef = data?.id ?? null;
   }
 
-  // 3. Что было в чате до звонка — чтобы кореш продолжил разговор, а не начинал заново
+  // 3. Что было в чате до звонка — чтобы собеседник продолжил разговор, а не начинал заново
   let context = "";
   if (convRef) {
     const { data: rows } = await admin.from("messages").select("role, content")
@@ -161,9 +161,10 @@ Deno.serve(withCors(async (req) => {
   const now = Date.now();
   // Женский голос — и говорит о себе в женском роде, чтобы не было «я сказал» женским голосом
   const female = String(profile.voice ?? "").startsWith("f_")
-    ? "\n- Твой голос в этом звонке женский: говори о себе в женском роде («я сказала», «я рада»). Ты всё та же своя в доску, просто подруга с района."
+    ? "\n- Your voice in this call is female: refer to yourself in the feminine grammatical gender where the language has it (e.g. in Russian «я сказала», «я рада»)."
     : "";
-  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, facts: profile.facts }) + VOICE_RULES + female + context;
+  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + VOICE_RULES + female + context;
+  const liveLang = ({ en: "en-US", ru: "ru-RU", ar: "ar-EG", hi: "hi-IN" } as Record<string, string>)[profile.lang ?? ""] ?? "en-US";
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
@@ -177,7 +178,7 @@ Deno.serve(withCors(async (req) => {
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
-            languageCode: "ru-RU",
+            languageCode: liveLang,
             voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICES[profile.voice] ?? Deno.env.get("VOICE_NAME") ?? "Orus" } },
           },
         },
@@ -186,11 +187,11 @@ Deno.serve(withCors(async (req) => {
         tools: [{
           functionDeclarations: [{
             name: "end_call",
-            description: "Завершить звонок. Вызывай после короткого прощания, когда кореш просит отключиться.",
+            description: "Завершить звонок. Вызывай после короткого прощания, когда собеседник просит отключиться.",
           }],
         }],
         realtimeInputConfig: { activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
-        inputAudioTranscription: { languageCodes: ["ru-RU"] },
+        inputAudioTranscription: { languageCodes: [liveLang] },
         outputAudioTranscription: {},
       },
     }),

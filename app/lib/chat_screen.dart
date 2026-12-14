@@ -28,6 +28,7 @@ import 'visuals.dart';
 import 'sfx.dart';
 import 'support.dart';
 import 'voice_call_screen.dart';
+import 'i18n.dart';
 
 class Conv {
   Conv({required this.id, required this.title, required this.updatedAt});
@@ -45,15 +46,15 @@ class ChatMsg {
   late final List<Segment> segments = role == 'assistant' ? parseSegments(content) : [TextSeg(content)];
 }
 
-const _hello = [
-  'Чё нового?',
-  'О чём поговорим?',
-  'Как сам, брат?',
-  'Рассказывай, чё как',
-  'Чем помочь?',
-  'Есть движ?',
-  'Чё по планам?',
-  'Погнали, я на связи',
+List<String> get _hello => [
+  tr('Чё нового?'),
+  tr('О чём поговорим?'),
+  tr('Как сам, брат?'),
+  tr('Рассказывай, чё как'),
+  tr('Чем помочь?'),
+  tr('Есть движ?'),
+  tr('Чё по планам?'),
+  tr('Погнали, я на связи'),
 ];
 
 class ChatScreen extends StatefulWidget {
@@ -118,7 +119,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _initTts() async {
     try {
-      await _tts.setLanguage('ru-RU');
+      await _tts.setLanguage(const {'en': 'en-US', 'ru': 'ru-RU', 'ar': 'ar', 'hi': 'hi-IN'}[appLang.value] ?? 'en-US');
       await _tts.setSpeechRate(kIsWeb ? 1.0 : 0.5);
       _tts.setCompletionHandler(() => mounted ? setState(() => _speakingKey = null) : null);
       _tts.setCancelHandler(() => mounted ? setState(() => _speakingKey = null) : null);
@@ -152,12 +153,12 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final res = await supa.functions.invoke('github', body: {'action': 'finish', 'code': code, 'state': state});
       final login = (res.data as Map)['login'];
-      _snack('GitHub подключён${login != null ? ' как @$login' : ''} ✅');
+      _snack(tr('GitHub подключён{0} ✅', [login != null ? ' как @$login' : '']));
     } on FunctionException catch (e) {
       final d = e.details;
-      _snack(d is Map && d['reply'] is String ? d['reply'] as String : 'GitHub не подключился');
+      _snack(d is Map && d['reply'] is String ? d['reply'] as String : tr('GitHub не подключился'));
     } catch (_) {
-      _snack('GitHub не подключился');
+      _snack(tr('GitHub не подключился'));
     }
   }
 
@@ -193,7 +194,7 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final c in _convs) {
       if (c.id == _convId) return c.title;
     }
-    return 'Кореш';
+    return tr('Кореш');
   }
 
   Future<void> _open(String? id) async {
@@ -225,7 +226,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ..clear()
         ..addAll(rows.reversed.map((r) => ChatMsg(id: r['id'] as int, role: r['role'] as String, content: r['content'] as String)));
     } catch (_) {
-      _msgs.add(ChatMsg(role: 'assistant', content: 'Не смог загрузить переписку, но базарить можем.', system: true));
+      _msgs.add(ChatMsg(role: 'assistant', content: tr('Не смог загрузить переписку, но базарить можем.'), system: true));
     }
     if (mounted) setState(() => _loading = false);
     _toBottom();
@@ -250,7 +251,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final text = (override ?? _input.text).trim();
     if (_typing) return;
     if (_atts.any((a) => !a.ready && !a.failed)) {
-      _snack('Секунду, файлы ещё грузятся ⏳');
+      _snack(tr('Секунду, файлы ещё грузятся ⏳'));
       return;
     }
     final sentAtts = _atts.where((a) => a.ready && !a.failed).toList();
@@ -296,13 +297,13 @@ class _ChatScreenState extends State<ChatScreen> {
     } on FunctionException catch (e) {
       if (!alive()) return;
       final details = e.details;
-      final reply = details is Map && details['reply'] is String ? details['reply'] as String : 'Бля, что-то сломалось. Попробуй ещё раз.';
+      final reply = serverError(details, tr('Бля, что-то сломалось. Попробуй ещё раз.'));
       setState(() => _msgs.add(ChatMsg(role: 'assistant', content: reply, system: true)));
       if (e.status == 429) setState(() => _left = 0);
       if (e.status == 401) supa.auth.signOut();
     } catch (_) {
       if (!alive()) return;
-      setState(() => _msgs.add(ChatMsg(role: 'assistant', content: 'Нет связи, брат. Проверь интернет.', system: true)));
+      setState(() => _msgs.add(ChatMsg(role: 'assistant', content: tr('Нет связи, брат. Проверь интернет.'), system: true)));
     } finally {
       if (alive()) {
         _pendingMsg = null;
@@ -433,7 +434,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!alive()) return;
         if (cur == null) {
           // Живой голос недоступен (лимит/сеть) — дочитываем голосом телефона
-          if (i == 0) _snack('Живой голос щас недоступен — читаю голосом телефона');
+          if (i == 0) _snack(tr('Живой голос щас недоступен — читаю голосом телефона'));
           await _tts.speak(chunks.sublist(i).join(' '));
           return; // _speakingKey сбросит completion handler
         }
@@ -443,7 +444,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!alive()) return;
       }
     } catch (_) {
-      if (alive()) _snack('Озвучка недоступна на этом устройстве');
+      if (alive()) _snack(tr('Озвучка недоступна на этом устройстве'));
     }
     if (alive()) setState(() => _speakingKey = null);
   }
@@ -472,7 +473,7 @@ class _ChatScreenState extends State<ChatScreen> {
             if (!_listening) return;
             if (e.permanent && e.errorMsg != 'error_no_match' && e.errorMsg != 'error_speech_timeout') {
               _stopRecording();
-              _snack('Микрофон отвалился, запись остановлена');
+              _snack(tr('Микрофон отвалился, запись остановлена'));
             } else {
               _restartListen();
             }
@@ -483,7 +484,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       if (!_sttReady) {
         Sfx.error();
-        _snack(kIsWeb ? 'Браузер не умеет распознавать голос. Попробуй Chrome.' : 'Нет доступа к микрофону или распознаванию речи');
+        _snack(kIsWeb ? tr('Браузер не умеет распознавать голос. Попробуй Chrome.') : tr('Нет доступа к микрофону или распознаванию речи'));
         return;
       }
     }
@@ -495,7 +496,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted || !_listening) return;
       if (DateTime.now().difference(_recStart!) >= _recMax) {
         _stopRecording();
-        _snack('Запись — максимум 30 минут. Текст в поле, можно отправлять.');
+        _snack(tr('Запись — максимум 30 минут. Текст в поле, можно отправлять.'));
       } else {
         setState(() {});
       }
@@ -510,7 +511,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       await _stt.listen(
         listenOptions: SpeechListenOptions(
-          localeId: 'ru_RU',
+          localeId: const {'en': 'en_US', 'ru': 'ru_RU', 'ar': 'ar_EG', 'hi': 'hi_IN'}[appLang.value] ?? 'en_US',
           partialResults: true,
           cancelOnError: false,
           autoPunctuation: true,
@@ -594,12 +595,12 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _soon(String what) => _snack('$what — скоро будет 🔜');
+  void _soon(String what) => _snack(tr('{0} — скоро будет 🔜', [what]));
 
   Future<void> _attach() async {
     final room = kMaxAttachments - _atts.length;
     if (room <= 0) {
-      _snack('За раз — до $kMaxAttachments файлов, брат');
+      _snack(tr('За раз — до {0} файлов, брат', [kMaxAttachments]));
       return;
     }
     final picked = await pickAttachments(context, room: room, onError: _snack);
@@ -617,11 +618,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final title = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Название чата'),
+        title: Text(tr('Название чата')),
         content: TextField(controller: ctrl, autofocus: true, maxLength: 80),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Сохранить')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Отмена'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: Text(tr('Сохранить'))),
         ],
       ),
     );
@@ -630,7 +631,7 @@ class _ChatScreenState extends State<ChatScreen> {
       await supa.from('conversations').update({'title': title}).eq('id', c.id);
       setState(() => c.title = title);
     } catch (_) {
-      _snack('Не переименовалось, попробуй ещё раз');
+      _snack(tr('Не переименовалось, попробуй ещё раз'));
     }
   }
 
@@ -638,11 +639,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Удалить чат?'),
-        content: Text('«${c.title}» и вся переписка в нём удалятся навсегда.'),
+        title: Text(tr('Удалить чат?')),
+        content: Text(tr('«{0}» и вся переписка в нём удалятся навсегда.', [c.title])),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Удалить', style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить'), style: TextStyle(color: Colors.redAccent))),
         ],
       ),
     );
@@ -652,7 +653,7 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() => _convs.removeWhere((x) => x.id == c.id));
       if (c.id == _convId) _open(null);
     } catch (_) {
-      _snack('Не удалилось, попробуй ещё раз');
+      _snack(tr('Не удалилось, попробуй ещё раз'));
     }
   }
 
@@ -662,7 +663,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _copy(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
-    _snack('Скопировал');
+    _snack(tr('Скопировал'));
   }
 
   Future<void> _report(ChatMsg m) => showSupportSheet(context, messageId: m.id);
@@ -671,9 +672,9 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final path = await saveGeneratedFile(f);
       if (path == null || path.isEmpty) return; // передумал в окне сохранения
-      _snack(kIsWeb ? 'Скачал ${f.name}' : 'Сохранил ${f.name} 👌');
+      _snack(kIsWeb ? tr('Скачал {0}', [f.name]) : tr('Сохранил {0} 👌', [f.name]));
     } catch (_) {
-      _snack('Не получилось сохранить файл');
+      _snack(tr('Не получилось сохранить файл'));
     }
   }
 
@@ -698,23 +699,23 @@ class _ChatScreenState extends State<ChatScreen> {
       child: SafeArea(
         child: Column(children: [
           const SizedBox(height: 8),
-          item(Icons.edit_square, 'Новый чат', () {
+          item(Icons.edit_square, tr('Новый чат'), () {
             _scaffold.currentState?.closeDrawer();
             _open(null);
           }),
-          item(Icons.extension_outlined, 'Плагины', () {
+          item(Icons.extension_outlined, tr('Плагины'), () {
             _scaffold.currentState?.closeDrawer();
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
           }),
-          item(Icons.folder_outlined, 'Проекты', () => _soon('Проекты'), badge: 'скоро'),
+          item(Icons.folder_outlined, tr('Проекты'), () => _soon(tr('Проекты')), badge: tr('скоро')),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Align(alignment: Alignment.centerLeft, child: Text('Чаты', style: TextStyle(color: k.muted, fontSize: 13))),
+            child: Align(alignment: Alignment.centerLeft, child: Text(tr('Чаты'), style: TextStyle(color: k.muted, fontSize: 13))),
           ),
           Expanded(
             child: _convs.isEmpty
-                ? Center(child: Text('Пока пусто', style: TextStyle(color: k.muted)))
+                ? Center(child: Text(tr('Пока пусто'), style: TextStyle(color: k.muted)))
                 : ListView.builder(
                     itemCount: _convs.length,
                     itemBuilder: (_, i) {
@@ -736,9 +737,9 @@ class _ChatScreenState extends State<ChatScreen> {
                           trailing: PopupMenuButton<String>(
                             icon: Icon(Icons.more_horiz, size: 20, color: k.muted),
                             onSelected: (a) => a == 'rename' ? _rename(c) : _delete(c),
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'rename', child: Text('Переименовать')),
-                              PopupMenuItem(value: 'delete', child: Text('Удалить', style: TextStyle(color: Colors.redAccent))),
+                            itemBuilder: (_) => [
+                              PopupMenuItem(value: 'rename', child: Text(tr('Переименовать'))),
+                              PopupMenuItem(value: 'delete', child: Text(tr('Удалить'), style: TextStyle(color: Colors.redAccent))),
                             ],
                           ),
                         ),
@@ -754,7 +755,7 @@ class _ChatScreenState extends State<ChatScreen> {
               foregroundColor: Colors.black,
               child: Text(_name.isEmpty ? '🤙' : _name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
-            title: Text(_name.isEmpty ? 'Профиль' : _name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: Text(_name.isEmpty ? tr('Профиль') : _name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: k.muted, fontSize: 12)),
             trailing: Icon(Icons.chevron_right, color: k.muted),
           ),
@@ -776,7 +777,7 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Text(_hi, key: ValueKey(_hi), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
           ),
           const SizedBox(height: 8),
-          Text(_name.isEmpty ? 'Пиши или жми микрофон' : '$_name, пиши или жми микрофон', style: TextStyle(color: k.muted)),
+          Text(_name.isEmpty ? tr('Пиши или жми микрофон') : tr('{0}, пиши или жми микрофон', [_name]), style: TextStyle(color: k.muted)),
         ]),
       ),
     ]);
@@ -789,26 +790,26 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_listening) {
       // Идёт запись: стоп (текст остаётся для правки) и отправить
       right = Row(mainAxisSize: MainAxisSize.min, children: [
-        _roundBtn(Icons.stop_rounded, () => _stopRecording(), bg: k.card, fg: Colors.redAccent, tooltip: 'Остановить запись'),
+        _roundBtn(Icons.stop_rounded, () => _stopRecording(), bg: k.card, fg: Colors.redAccent, tooltip: tr('Остановить запись')),
         const SizedBox(width: 6),
-        _roundBtn(Icons.arrow_upward_rounded, hasText ? () => _stopRecording(send: true) : null, tooltip: 'Отправить'),
+        _roundBtn(Icons.arrow_upward_rounded, hasText ? () => _stopRecording(send: true) : null, tooltip: tr('Отправить')),
       ]);
     } else if (_typing) {
       // Ждём ответ: можно остановить и переписать
       right = _roundBtn(Icons.stop_rounded, _stopSending, bg: Theme.of(context).colorScheme.onSurface,
-          fg: Theme.of(context).colorScheme.surface, tooltip: 'Остановить');
+          fg: Theme.of(context).colorScheme.surface, tooltip: tr('Остановить'));
     } else if (hasText) {
       right = Row(mainAxisSize: MainAxisSize.min, children: [
         _MicButton(listening: false, onTap: _toggleMic),
         const SizedBox(width: 6),
-        _roundBtn(Icons.arrow_upward_rounded, _send, tooltip: 'Отправить'),
+        _roundBtn(Icons.arrow_upward_rounded, _send, tooltip: tr('Отправить')),
       ]);
     } else {
       right = Row(mainAxisSize: MainAxisSize.min, children: [
         _MicButton(listening: false, onTap: _toggleMic),
         const SizedBox(width: 6),
         // Звонок — внизу, рядом с микрофоном
-        _roundBtn(Icons.call_rounded, _call, bg: k.card, fg: kAccent, tooltip: 'Позвонить корешу'),
+        _roundBtn(Icons.call_rounded, _call, bg: k.card, fg: kAccent, tooltip: tr('Позвонить корешу')),
       ]);
     }
     return SafeArea(
@@ -832,16 +833,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 const SizedBox(width: 8),
                 _RecDot(),
                 const SizedBox(width: 8),
-                Text('Запись  $_recClock', style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+                Text(tr('Запись  {0}', [_recClock]), style: const TextStyle(fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
                 const SizedBox(width: 8),
-                Expanded(child: Text('говори сколько нужно, потом жми ↑', style: TextStyle(color: k.muted, fontSize: 12), overflow: TextOverflow.ellipsis)),
+                Expanded(child: Text(tr('говори сколько нужно, потом жми ↑'), style: TextStyle(color: k.muted, fontSize: 12), overflow: TextOverflow.ellipsis)),
               ]),
             ),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (_listening)
-              _roundBtn(Icons.delete_outline_rounded, () => _stopRecording(discard: true), bg: k.card, fg: Colors.redAccent, tooltip: 'Удалить запись')
+              _roundBtn(Icons.delete_outline_rounded, () => _stopRecording(discard: true), bg: k.card, fg: Colors.redAccent, tooltip: tr('Удалить запись'))
             else
-              _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: 'Прикрепить'),
+              _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: tr('Прикрепить')),
             const SizedBox(width: 6),
             Expanded(
               child: TextField(
@@ -851,7 +852,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 maxLength: 4000,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  hintText: _listening ? 'Говори, я записываю…' : 'Сообщение',
+                  hintText: _listening ? tr('Говори, я записываю…') : tr('Сообщение'),
                   counterText: '',
                   fillColor: k.card,
                 ),
@@ -889,10 +890,10 @@ class _ChatScreenState extends State<ChatScreen> {
         if (open) _loadConvs();
       },
       appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.menu_rounded), tooltip: 'Меню', onPressed: () => _scaffold.currentState?.openDrawer()),
+        leading: IconButton(icon: const Icon(Icons.menu_rounded), tooltip: tr('Меню'), onPressed: () => _scaffold.currentState?.openDrawer()),
         title: Column(children: [
           Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
-          if (_typing) const Text('печатает…', style: TextStyle(fontSize: 12, color: kOrange)),
+          if (_typing) Text(tr('печатает…'), style: TextStyle(fontSize: 12, color: kOrange)),
         ]),
       ),
       body: Column(children: [
@@ -906,7 +907,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (_left != null && _left! <= 5)
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
-            child: Text(_left == 0 ? 'Лимит на сегодня всё' : 'Осталось сообщений сегодня: $_left', style: TextStyle(color: k.muted, fontSize: 12)),
+            child: Text(_left == 0 ? tr('Лимит на сегодня всё') : tr('Осталось сообщений сегодня: {0}', [_left]), style: TextStyle(color: k.muted, fontSize: 12)),
           ),
         _composer(),
       ]),
@@ -1097,12 +1098,12 @@ class _BotMessage extends StatelessWidget {
             Row(children: [
               _Action(
                 icon: speaking ? Icons.stop_circle_outlined : Icons.volume_up_outlined,
-                tooltip: speaking ? 'Стоп' : 'Озвучить',
+                tooltip: speaking ? tr('Стоп') : tr('Озвучить'),
                 active: speaking,
                 onTap: () => onSpeak(key, speakableText(msg.content)),
               ),
-              _Action(icon: Icons.copy_rounded, tooltip: 'Скопировать', onTap: () => onCopy(stripImageMarkers(msg.content))),
-              if (onReport != null) _Action(icon: Icons.flag_outlined, tooltip: 'Пожаловаться', onTap: onReport!),
+              _Action(icon: Icons.copy_rounded, tooltip: tr('Скопировать'), onTap: () => onCopy(stripImageMarkers(msg.content))),
+              if (onReport != null) _Action(icon: Icons.flag_outlined, tooltip: tr('Пожаловаться'), onTap: onReport!),
             ]),
         ]),
       ),
@@ -1145,12 +1146,12 @@ class _CodeBlock extends StatelessWidget {
           padding: const EdgeInsets.only(left: 12),
           decoration: const BoxDecoration(color: Color(0xFF232329), borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
           child: Row(children: [
-            Text(seg.lang.isEmpty ? 'текст' : seg.lang, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+            Text(seg.lang.isEmpty ? tr('текст') : seg.lang, style: const TextStyle(color: Colors.white54, fontSize: 12)),
             const Spacer(),
             IconButton(
               visualDensity: VisualDensity.compact,
               iconSize: 18,
-              tooltip: speaking ? 'Стоп' : 'Озвучить этот блок',
+              tooltip: speaking ? tr('Стоп') : tr('Озвучить этот блок'),
               color: speaking ? kOrange : Colors.white60,
               icon: Icon(speaking ? Icons.stop_circle_outlined : Icons.play_circle_outline),
               onPressed: onSpeak,
@@ -1158,7 +1159,7 @@ class _CodeBlock extends StatelessWidget {
             TextButton.icon(
               onPressed: onCopy,
               icon: const Icon(Icons.copy_rounded, size: 15, color: Colors.white70),
-              label: const Text('Копировать', style: TextStyle(color: Colors.white70, fontSize: 12)),
+              label: Text(tr('Копировать'), style: TextStyle(color: Colors.white70, fontSize: 12)),
             ),
           ]),
         ),
@@ -1278,9 +1279,9 @@ class _ImageCardState extends State<_ImageCard> {
       final saved = await saveBytes('koresh-${DateTime.now().millisecondsSinceEpoch}', ext, r.bodyBytes,
           mime: ext == 'png' ? MimeType.png : MimeType.jpeg);
       if (saved == null || saved.isEmpty) return;
-      messenger.showSnackBar(const SnackBar(content: Text('Картинка сохранена 👌')));
+      messenger.showSnackBar(SnackBar(content: Text(tr('Картинка сохранена 👌'))));
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('Не получилось сохранить')));
+      messenger.showSnackBar(SnackBar(content: Text(tr('Не получилось сохранить'))));
     }
   }
 
@@ -1294,7 +1295,7 @@ class _ImageCardState extends State<_ImageCard> {
       final ext = widget.path.split('.').last;
       await shareBytes('koresh-${DateTime.now().millisecondsSinceEpoch}.$ext', r.bodyBytes, ext == 'png' ? 'image/png' : 'image/jpeg');
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('Не получилось отправить')));
+      messenger.showSnackBar(SnackBar(content: Text(tr('Не получилось отправить'))));
     }
   }
 
@@ -1316,7 +1317,7 @@ class _ImageCardState extends State<_ImageCard> {
     final k = KColors.of(context);
     Widget body;
     if (_failed) {
-      body = SizedBox(height: 120, child: Center(child: Text('Картинка недоступна', style: TextStyle(color: k.muted))));
+      body = SizedBox(height: 120, child: Center(child: Text(tr('Картинка недоступна'), style: TextStyle(color: k.muted))));
     } else if (_url == null) {
       body = const SizedBox(height: 260, child: Center(child: CircularProgressIndicator()));
     } else {
@@ -1326,7 +1327,7 @@ class _ImageCardState extends State<_ImageCard> {
           _url!,
           fit: BoxFit.cover,
           loadingBuilder: (_, child, p) => p == null ? child : const SizedBox(height: 260, child: Center(child: CircularProgressIndicator())),
-          errorBuilder: (_, __, ___) => SizedBox(height: 120, child: Center(child: Text('Картинка не загрузилась', style: TextStyle(color: k.muted)))),
+          errorBuilder: (_, __, ___) => SizedBox(height: 120, child: Center(child: Text(tr('Картинка не загрузилась'), style: TextStyle(color: k.muted)))),
         ),
       );
     }
@@ -1343,14 +1344,14 @@ class _ImageCardState extends State<_ImageCard> {
             bottom: 8,
             child: Row(children: [
               IconButton.filled(
-                tooltip: 'Отправить',
+                tooltip: tr('Отправить'),
                 style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
                 icon: const Icon(Icons.ios_share_rounded, size: 20),
                 onPressed: _share,
               ),
               const SizedBox(width: 6),
               IconButton.filled(
-                tooltip: 'Сохранить',
+                tooltip: tr('Сохранить'),
                 style: IconButton.styleFrom(backgroundColor: Colors.black54, foregroundColor: Colors.white),
                 icon: const Icon(Icons.download_rounded, size: 20),
                 onPressed: _download,
@@ -1400,10 +1401,10 @@ class _DocCardState extends State<_DocCard> {
       } else {
         final base = name.substring(0, name.length - widget.seg.ext.length - 1);
         final saved = await saveBytes(base, widget.seg.ext, b, pdf: widget.seg.ext == 'pdf');
-        if (saved != null && saved.isNotEmpty) messenger.showSnackBar(SnackBar(content: Text(kIsWeb ? 'Скачал $name' : 'Сохранил $name 👌')));
+        if (saved != null && saved.isNotEmpty) messenger.showSnackBar(SnackBar(content: Text(kIsWeb ? tr('Скачал {0}', [name]) : tr('Сохранил {0} 👌', [name]))));
       }
     } catch (_) {
-      messenger.showSnackBar(SnackBar(content: Text(share ? 'Не получилось отправить' : 'Не получилось сохранить')));
+      messenger.showSnackBar(SnackBar(content: Text(share ? tr('Не получилось отправить') : tr('Не получилось сохранить'))));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1430,13 +1431,13 @@ class _DocCardState extends State<_DocCard> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(widget.seg.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
-            Text('$label · готов', style: TextStyle(color: k.muted, fontSize: 12)),
+            Text(tr('{0} · готов', [label]), style: TextStyle(color: k.muted, fontSize: 12)),
           ]),
         ),
         if (_busy)
           const Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
         else ...[
-          IconButton(tooltip: 'Отправить', icon: const Icon(Icons.ios_share_rounded, size: 20), onPressed: () => _run(true)),
+          IconButton(tooltip: tr('Отправить'), icon: const Icon(Icons.ios_share_rounded, size: 20), onPressed: () => _run(true)),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(44, 38), padding: const EdgeInsets.symmetric(horizontal: 14)),
             onPressed: () => _run(false),
@@ -1484,17 +1485,17 @@ class _FileCard extends StatelessWidget {
             onTap: onOpen, // тап по названию — открыть файл прямо в Кореше
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(seg.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text('${seg.ext.toUpperCase()} · $lines стр. · нажми, чтобы открыть', style: TextStyle(color: k.muted, fontSize: 12)),
+            Text(tr('{0} · {1} стр. · нажми, чтобы открыть', [seg.ext.toUpperCase(), lines]), style: TextStyle(color: k.muted, fontSize: 12)),
           ]),
           ),
         ),
-        IconButton(tooltip: 'Открыть', icon: const Icon(Icons.visibility_outlined, size: 20), onPressed: onOpen),
-        if (onCopy != null) IconButton(tooltip: 'Скопировать содержимое', icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
+        IconButton(tooltip: tr('Открыть'), icon: const Icon(Icons.visibility_outlined, size: 20), onPressed: onOpen),
+        if (onCopy != null) IconButton(tooltip: tr('Скопировать содержимое'), icon: const Icon(Icons.copy_rounded, size: 20), onPressed: onCopy),
         IconButton(
-          tooltip: 'Отправить',
+          tooltip: tr('Отправить'),
           icon: const Icon(Icons.ios_share_rounded, size: 20),
           onPressed: () => shareGeneratedFile(seg).catchError((_) {
-            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не получилось отправить')));
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Не получилось отправить'))));
           }),
         ),
         FilledButton(

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'main.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Плагины: юзер сам включает/выключает. Модель получает только включённые.
 class PluginsScreen extends StatefulWidget {
@@ -71,9 +72,9 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
       await launchUrl(uri, mode: LaunchMode.externalApplication, webOnlyWindowName: kIsWeb ? '_self' : null);
     } on FunctionException catch (e) {
       final d = e.details;
-      _snack(d is Map && d['reply'] is String ? d['reply'] as String : 'Не получилось начать подключение');
+      _snack(d is Map && d['reply'] is String ? d['reply'] as String : tr('Не получилось начать подключение'));
     } catch (_) {
-      _snack('Не получилось начать подключение');
+      _snack(tr('Не получилось начать подключение'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -85,7 +86,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
       await supa.from('user_plugins').upsert({'user_id': supa.auth.currentUser!.id, 'plugin': 'github', 'enabled': v});
     } catch (_) {
       setState(() => _enabled = !v);
-      _snack('Не сохранилось');
+      _snack(tr('Не сохранилось'));
     }
   }
 
@@ -94,9 +95,9 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
     try {
       await supa.functions.invoke('github', body: {'action': 'disconnect'});
       await _load();
-      _snack('GitHub отключён, токен удалён');
+      _snack(tr('GitHub отключён, токен удалён'));
     } catch (_) {
-      _snack('Не получилось отключить');
+      _snack(tr('Не получилось отключить'));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -106,17 +107,17 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     final k = KColors.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Плагины', style: TextStyle(fontWeight: FontWeight.w600))),
+      appBar: AppBar(title: Text(tr('Плагины'), style: TextStyle(fontWeight: FontWeight.w600))),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(padding: const EdgeInsets.only(top: 8), children: [
                 IosSection(
-                  header: 'Разработка',
+                  header: tr('Разработка'),
                   footer: _connected
-                      ? 'Кореш может читать твои репозитории, файлы и issues. Любые изменения (коммит, PR) — только после твоего «да» в чате, и никогда прямо в main.'
-                      : 'Подключи GitHub, чтобы Кореш смотрел твой код, искал по репозиториям и читал issues.',
+                      ? tr('Кореш может читать твои репозитории, файлы и issues. Любые изменения (коммит, PR) — только после твоего «да» в чате, и никогда прямо в main.')
+                      : tr('Подключи GitHub, чтобы Кореш смотрел твой код, искал по репозиториям и читал issues.'),
                   children: [
                     ListTile(
                       leading: Container(
@@ -127,7 +128,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                       ),
                       title: const Text('GitHub'),
                       subtitle: Text(
-                        !_configured ? 'Скоро' : (_connected ? 'Подключён${_login != null ? ' как @$_login' : ''}' : 'Не подключён'),
+                        !_configured ? tr('Скоро') : (_connected ? tr('Подключён{0}', [_login != null ? ' как @$_login' : '']) : tr('Не подключён')),
                         style: TextStyle(color: k.muted),
                       ),
                       trailing: _connected
@@ -135,16 +136,16 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                           : FilledButton(
                               style: FilledButton.styleFrom(minimumSize: const Size(110, 36)),
                               onPressed: (_busy || !_configured) ? null : _connect,
-                              child: const Text('Подключить', style: TextStyle(fontSize: 14)),
+                              child: Text(tr('Подключить'), style: TextStyle(fontSize: 14)),
                             ),
                     ),
                     if (_connected)
-                      IosTile(icon: Icons.link_off, color: Colors.redAccent, title: 'Отключить GitHub', danger: true, onTap: _busy ? null : _disconnect),
+                      IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
                   ],
                 ),
-                IosSection(header: 'Скоро', children: [
-                  IosTile(icon: Icons.search, color: const Color(0xFF007AFF), title: 'Поиск в интернете', subtitle: 'В разработке'),
-                  IosTile(icon: Icons.calendar_month, color: const Color(0xFFFF9500), title: 'Календарь', subtitle: 'В разработке'),
+                IosSection(header: tr('Скоро'), children: [
+                  IosTile(icon: Icons.search, color: const Color(0xFF007AFF), title: tr('Поиск в интернете'), subtitle: tr('В разработке')),
+                  IosTile(icon: Icons.calendar_month, color: const Color(0xFFFF9500), title: tr('Календарь'), subtitle: tr('В разработке')),
                 ]),
               ]),
             ),

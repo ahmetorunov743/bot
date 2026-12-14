@@ -7,9 +7,10 @@ import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'main.dart';
+import 'i18n.dart';
 
 /// id подписок в Play Console (Монетизация → Подписки). Должны совпадать с сервером (функция billing).
-const kPlayProducts = {'plus': 'koresh_plus', 'pro': 'koresh_pro'};
+const kPlayProducts = {'plus': 'kimaro_plus', 'pro': 'kimaro_pro'};
 
 /// Оплата подписок через Google Play. Тариф включает только сервер — после проверки покупки у Google.
 class Billing {
@@ -70,7 +71,7 @@ class Billing {
     final p = products[plan];
     final uid = supa.auth.currentUser?.id;
     if (p == null || uid == null) {
-      message.value = 'Google Play пока не отдал тарифы. Проверь интернет и зайди сюда ещё раз.';
+      message.value = tr('Google Play пока не отдал тарифы. Проверь интернет и зайди сюда ещё раз.');
       return;
     }
     // Уже есть другой тариф на этом телефоне — меняем, а не покупаем второй
@@ -92,7 +93,7 @@ class Billing {
       await _iap.buyNonConsumable(purchaseParam: param);
     } catch (_) {
       busy.value = false;
-      message.value = 'Не получилось открыть оплату Google Play. Попробуй ещё раз.';
+      message.value = tr('Не получилось открыть оплату Google Play. Попробуй ещё раз.');
     }
   }
 
@@ -101,12 +102,12 @@ class Billing {
       switch (pd.status) {
         case PurchaseStatus.pending:
           busy.value = true;
-          message.value = 'Ждём подтверждения оплаты от Google…';
+          message.value = tr('Ждём подтверждения оплаты от Google…');
         case PurchaseStatus.canceled:
           busy.value = false;
         case PurchaseStatus.error:
           busy.value = false;
-          message.value = 'Оплата не прошла. Деньги не списаны — попробуй ещё раз.';
+          message.value = tr('Оплата не прошла. Деньги не списаны — попробуй ещё раз.');
         case PurchaseStatus.purchased:
         case PurchaseStatus.restored:
           if (pd is GooglePlayPurchaseDetails) owned[pd.productID] = pd;
@@ -129,20 +130,20 @@ class Billing {
       planVersion.value++;
       if (fresh) {
         message.value = data['ok'] == true
-            ? 'Красава! Подписка ${data['plan'] == 'pro' ? 'Pro' : 'Plus'} включена 🔥'
-            : 'Google ещё обрабатывает оплату. Тариф включится сам, как только она пройдёт.';
+            ? tr('Красава! Подписка {0} включена 🔥', [data['plan'] == 'pro' ? 'Pro' : 'Plus'])
+            : tr('Google ещё обрабатывает оплату. Тариф включится сам, как только она пройдёт.');
       }
     } on FunctionException catch (e) {
       final code = e.details is Map ? (e.details as Map)['error'] : null;
       if (fresh || code == 'taken') {
         message.value = code == 'taken'
-            ? 'Эта подписка оформлена на другой аккаунт Кореша. Зайди в тот аккаунт.'
+            ? tr('Эта подписка оформлена на другой аккаунт Кореша. Зайди в тот аккаунт.')
             : code == 'not_configured'
-                ? 'Оплата на сервере ещё настраивается. Деньги не потеряются — тариф включится, как только допилим. Напиши в техподдержку.'
-                : 'Не смог проверить оплату. Зайди сюда чуть позже — тариф подтянется сам.';
+                ? tr('Оплата на сервере ещё настраивается. Деньги не потеряются — тариф включится, как только допилим. Напиши в техподдержку.')
+                : tr('Не смог проверить оплату. Зайди сюда чуть позже — тариф подтянется сам.');
       }
     } catch (_) {
-      if (fresh) message.value = 'Нет связи с сервером. Зайди сюда чуть позже — тариф подтянется сам.';
+      if (fresh) message.value = tr('Нет связи с сервером. Зайди сюда чуть позже — тариф подтянется сам.');
     } finally {
       if (fresh) busy.value = false;
     }

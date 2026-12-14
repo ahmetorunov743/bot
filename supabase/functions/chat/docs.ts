@@ -85,10 +85,10 @@ export async function makeDoc(ctx: DocCtx, kind: string, title: string, task: st
     }
   } catch (e) {
     console.error("make_doc", String(e).slice(0, 300));
-    return "не получилось собрать файл (сервис не ответил). Скажи корешу и предложи попробовать ещё раз.";
+    return "не получилось собрать файл (сервис не ответил). Скажи пользователю и предложи попробовать ещё раз.";
   }
   // Берём последний файл нужного типа; остальное (черновики) удаляем у Anthropic
-  let picked: { path: string; name: string } | string = "файл не создался. Скажи корешу и предложи переформулировать.";
+  let picked: { path: string; name: string } | string = "файл не создался. Скажи пользователю и предложи переформулировать.";
   for (const id of [...new Set(ids)].reverse()) {
     try {
       const meta = await client.files.retrieveMetadata(id);

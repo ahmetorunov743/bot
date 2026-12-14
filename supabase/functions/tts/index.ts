@@ -27,11 +27,31 @@ const ELEVEN_VOICES: Record<VoiceKey, string> = {
 // Те же голоса для запасного Gemini TTS
 const GEMINI_VOICES: Record<VoiceKey, string> = { m_low: "Orus", m_high: "Puck", f_low: "Kore", f_high: "Leda" };
 const VOICE_KEYS = Object.keys(GEMINI_VOICES) as VoiceKey[];
-const SAMPLES: Record<VoiceKey, string> = {
-  m_low: "Здорово, брат! Это я, твой кореш. Голос пониже, поспокойнее — как тебе?",
-  m_high: "Йо, братан! Это я, твой кореш. Голос помоложе и пободрее — норм?",
-  f_low: "Привет! Это я, твой кореш. Голос спокойный и уверенный — нравится?",
-  f_high: "Приветик! Это я, твой кореш. Голос звонкий и весёлый — как тебе?",
+const SAMPLES: Record<string, Record<VoiceKey, string>> = {
+  en: {
+    m_low: "Hi! It's me, Kimaro. A deeper, calmer voice — how do you like it?",
+    m_high: "Hey there! It's Kimaro. A younger, more upbeat voice — sounds good?",
+    f_low: "Hello! It's me, Kimaro. A calm and confident voice — do you like it?",
+    f_high: "Hi hi! It's Kimaro. A bright and cheerful voice — what do you think?",
+  },
+  ru: {
+    m_low: "Привет! Это я, Kimaro. Голос пониже, поспокойнее — как тебе?",
+    m_high: "Привет-привет! Это Kimaro. Голос помоложе и пободрее — нравится?",
+    f_low: "Привет! Это я, Kimaro. Голос спокойный и уверенный — как тебе?",
+    f_high: "Приветик! Это Kimaro. Голос звонкий и весёлый — что скажешь?",
+  },
+  ar: {
+    m_low: "مرحبًا! أنا Kimaro. صوت أعمق وأهدأ — ما رأيك؟",
+    m_high: "أهلًا! أنا Kimaro. صوت أصغر وأكثر حيوية — هل يعجبك؟",
+    f_low: "مرحبًا! أنا Kimaro. صوت هادئ وواثق — هل يعجبك؟",
+    f_high: "أهلًا أهلًا! أنا Kimaro. صوت مشرق ومرح — ما رأيك؟",
+  },
+  hi: {
+    m_low: "नमस्ते! मैं Kimaro हूँ। थोड़ी भारी और शांत आवाज़ — कैसी लगी?",
+    m_high: "हाय! मैं Kimaro हूँ। जवान और जोशीली आवाज़ — अच्छी लगी?",
+    f_low: "नमस्ते! मैं Kimaro हूँ। शांत और आत्मविश्वासी आवाज़ — पसंद आई?",
+    f_high: "हाय हाय! मैं Kimaro हूँ। चमकदार और खुशमिज़ाज आवाज़ — क्या कहते हो?",
+  },
 };
 // Модели по очереди (docs: ai.google.dev/gemini-api/docs/speech-generation)
 const TTS_MODELS = (Deno.env.get("TTS_MODEL") ?? "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts")
@@ -46,6 +66,13 @@ const ELEVEN_FOR_FREE = Deno.env.get("ELEVEN_FOR_FREE") === "1";
 const TTS_ENGINE = Deno.env.get("TTS_ENGINE") ?? "gemini";
 // Если ElevenLabs сказал «запас кончился/ключ не тот» — не дёргаем его 15 минут (меньше задержка у всех)
 let elevenDownUntil = 0;
+// Язык текста для ElevenLabs — по алфавиту
+function textLang(t: string): string {
+  if (/[\u0600-\u06FF]/.test(t)) return "ar";
+  if (/[\u0900-\u097F]/.test(t)) return "hi";
+  if (/[А-Яа-яЁё]/.test(t)) return "ru";
+  return "en";
+}
 const MAX_CHARS = 900; // один кусок; длинный ответ клиент режет на части
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -55,7 +82,7 @@ const json = (body: unknown, status = 200) =>
 
 // Режиссёрская подсказка: КАК читать. Сам текст идёт отдельным блоком и только озвучивается.
 const DIRECTION =
-  "Ты актёр озвучки. Сыграй реплику ниже по-русски как живой человек — близкий друг, который болтает с корешем голосовым сообщением. " +
+  "Ты актёр озвучки. Сыграй реплику ниже на том языке, на котором она написана, как живой человек — дружелюбный собеседник, который отвечает голосовым сообщением. " +
   "Никакого дикторского или роботского тона: разговорный темп чуть быстрее обычного, живые интонации, ударения по смыслу, " +
   "естественные микропаузы и вдохи. Эмоции бери из смысла: шутка — с улыбкой и лёгким смешком, удивление — ярко, " +
   "азарт — с энергией, ирония — с прищуром, поддержка — тепло. Если реплика серьёзная или грустная — говори спокойно, мягко и бережно. " +
@@ -103,7 +130,7 @@ async function eleven(text: string, voice: VoiceKey): Promise<{ audio: string; r
       body: JSON.stringify({
         text,
         model_id: ELEVEN_MODEL,
-        language_code: ELEVEN_MODEL.includes("multilingual_v2") ? undefined : "ru",
+        language_code: ELEVEN_MODEL.includes("multilingual_v2") ? undefined : textLang(text),
         voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true },
       }),
     },
@@ -232,7 +259,7 @@ Deno.serve(withCors(async (req) => {
     // Образец голоса для настроек: текст фиксированный, свой текст тут не принимаем
     if (body.sample && VOICE_KEYS.includes(body.sample)) {
       asked = body.sample;
-      text = SAMPLES[asked!];
+      text = (SAMPLES[typeof body.lang === "string" ? body.lang : "en"] ?? SAMPLES.en)[asked!];
     } else {
       text = String(body.text ?? "").replace(/\s+/g, " ").trim();
     }

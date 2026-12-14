@@ -5,10 +5,10 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 // реально ли оплачено, и только тогда включает тариф. Клиенту plan/plan_until менять нельзя.
 // Секрет: GOOGLE_PLAY_SERVICE_ACCOUNT — JSON сервисного аккаунта из Play Console (API access).
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-const PACKAGE = Deno.env.get("PLAY_PACKAGE_NAME") ?? "com.koreshsrayona.koresh";
+const PACKAGE = Deno.env.get("PLAY_PACKAGE_NAME") ?? "com.orvena.kimaro";
 const PRODUCTS: Record<string, "plus" | "pro"> = {
-  [Deno.env.get("PLAY_PRODUCT_PLUS") ?? "koresh_plus"]: "plus",
-  [Deno.env.get("PLAY_PRODUCT_PRO") ?? "koresh_pro"]: "pro",
+  [Deno.env.get("PLAY_PRODUCT_PLUS") ?? "kimaro_plus"]: "plus",
+  [Deno.env.get("PLAY_PRODUCT_PRO") ?? "kimaro_pro"]: "pro",
 };
 const RANK = { free: 0, plus: 1, pro: 2 } as const;
 // Запас после даты продления, пока приложение не синхронизировалось (автопродление обычно сразу)

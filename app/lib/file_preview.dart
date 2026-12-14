@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import 'files.dart';
 import 'html_preview.dart';
 import 'theme.dart';
+import 'i18n.dart';
 
 /// Открыть файл, который сделал Кореш, прямо в приложении: PDF — страницами,
 /// HTML/SVG — живым превью (в песочнице) + код, остальное — текстом.
@@ -23,7 +24,7 @@ class FilePreviewScreen extends StatelessWidget {
 
   void _copy(BuildContext context) {
     Clipboard.setData(ClipboardData(text: file.content));
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Скопировал 👌')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Скопировал 👌'))));
   }
 
   Widget _code(BuildContext context) {
@@ -71,9 +72,9 @@ class FilePreviewScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final actions = [
-      if (!_isPdf) IconButton(tooltip: 'Скопировать', icon: const Icon(Icons.copy_rounded), onPressed: () => _copy(context)),
-      IconButton(tooltip: 'Отправить', icon: const Icon(Icons.ios_share_rounded), onPressed: () => shareGeneratedFile(file).catchError((_) {})),
-      IconButton(tooltip: 'Скачать', icon: const Icon(Icons.download_rounded), onPressed: () => onDownload(file)),
+      if (!_isPdf) IconButton(tooltip: tr('Скопировать'), icon: const Icon(Icons.copy_rounded), onPressed: () => _copy(context)),
+      IconButton(tooltip: tr('Отправить'), icon: const Icon(Icons.ios_share_rounded), onPressed: () => shareGeneratedFile(file).catchError((_) {})),
+      IconButton(tooltip: tr('Скачать'), icon: const Icon(Icons.download_rounded), onPressed: () => onDownload(file)),
     ];
     final title = Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16));
 
@@ -102,7 +103,7 @@ class FilePreviewScreen extends StatelessWidget {
           appBar: AppBar(
             title: title,
             actions: actions,
-            bottom: const TabBar(tabs: [Tab(text: 'Превью'), Tab(text: 'Код')]),
+            bottom: TabBar(tabs: [Tab(text: tr('Превью')), Tab(text: tr('Код'))]),
           ),
           body: TabBarView(physics: const NeverScrollableScrollPhysics(), children: [
             HtmlPreview(html: file.content),

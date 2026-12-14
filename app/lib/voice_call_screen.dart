@@ -14,6 +14,7 @@ import 'main.dart';
 import 'sfx.dart';
 import 'theme.dart';
 import 'visuals.dart';
+import 'i18n.dart';
 
 /// Голосовой звонок корешу через Gemini Live.
 /// Ключ Gemini на телефон не попадает: сервер (voice-token) выдаёт одноразовый
@@ -50,7 +51,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   Timer? _ticker;
 
   _Phase _phase = _Phase.connecting;
-  String _status = 'Дозваниваюсь до кореша…';
+  String _status = tr('Дозваниваюсь до кореша…');
   String? _error;
   bool _muted = false;
   bool _closing = false;
@@ -86,8 +87,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (!allowed) {
       return _fail(
         kIsWeb
-            ? 'Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.'
-            : 'Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.',
+            ? tr('Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.')
+            : tr('Нет доступа к микрофону 🎙️\nРазреши его: Настройки телефона → Приложения → Кореш с района → Разрешения → Микрофон.'),
       );
     }
 
@@ -100,9 +101,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       t = (res.data as Map).cast<String, dynamic>();
     } on FunctionException catch (e) {
       final d = e.details;
-      return _fail(d is Map && d['reply'] is String ? d['reply'] as String : 'Сервер не дал позвонить. Попробуй позже.');
+      return _fail(serverError(d, tr('Сервер не дал позвонить. Попробуй позже.')));
     } catch (_) {
-      return _fail('Нет связи с сервером 😕 Проверь интернет.');
+      return _fail(tr('Нет связи с сервером 😕 Проверь интернет.'));
     }
     if (!mounted || _closing) return;
     _callId = t['call_id'] as String?;
@@ -122,13 +123,13 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
         }),
       );
     } catch (_) {
-      return _fail('Не получилось соединиться с голосом 😕 Проверь интернет и попробуй ещё раз.');
+      return _fail(tr('Не получилось соединиться с голосом 😕 Проверь интернет и попробуй ещё раз.'));
     }
 
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _elapsed = DateTime.now().difference(_started));
-      if (_elapsed >= _maxCall) _hangUp(reason: 'Время звонка вышло, брат. Набери ещё раз, если надо.');
+      if (_elapsed >= _maxCall) _hangUp(reason: tr('Время звонка вышло, брат. Набери ещё раз, если надо.'));
     });
   }
 
@@ -138,7 +139,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       if (mounted && !_closing) {
         setState(() {
           _phase = _Phase.speaking;
-          _status = 'Кореш говорит…';
+          _status = tr('Кореш говорит…');
         });
       }
     };
@@ -147,7 +148,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       if (mounted && !_closing) {
         setState(() {
           _phase = _Phase.listening;
-          _status = 'Слушаю тебя…';
+          _status = tr('Слушаю тебя…');
         });
       }
     };
@@ -216,7 +217,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (mounted) {
       setState(() {
         _phase = _Phase.listening;
-        _status = 'Слушаю тебя…';
+        _status = tr('Слушаю тебя…');
       });
     }
   }
@@ -242,13 +243,13 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (m.containsKey('setupComplete')) {
       setState(() {
         _phase = _Phase.listening;
-        _status = 'На связи. Говори!';
+        _status = tr('На связи. Говори!');
       });
-      _startAudio().catchError((_) => _fail('Не смог включить микрофон или динамик.'));
+      _startAudio().catchError((_) => _fail(tr('Не смог включить микрофон или динамик.')));
       return;
     }
     if (m.containsKey('goAway')) {
-      _hangUp(reason: 'Связь скоро оборвётся — звонок завершён. Набери ещё раз.');
+      _hangUp(reason: tr('Связь скоро оборвётся — звонок завершён. Набери ещё раз.'));
       return;
     }
     final tc = m['toolCall'];
@@ -293,7 +294,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (end && !_endPending) {
       _endPending = true;
       final since = DateTime.now();
-      if (mounted) setState(() => _status = 'Кореш прощается…');
+      if (mounted) setState(() => _status = tr('Кореш прощается…'));
       _endTimer = Timer.periodic(const Duration(milliseconds: 300), (t) {
         final now = DateTime.now();
         final quiet = now.difference(_lastAudioAt) > const Duration(milliseconds: 1200) && _phase != _Phase.speaking;
@@ -315,11 +316,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     final code = _ws?.closeCode;
     final reason = (_ws?.closeReason ?? '').toLowerCase();
     if (_phase == _Phase.connecting && (reason.contains('token') || reason.contains('expire') || reason.contains('auth') || code == 1008)) {
-      _hangUp(reason: 'Токен звонка истёк или уже использован. Нажми «Позвонить» ещё раз.');
+      _hangUp(reason: tr('Токен звонка истёк или уже использован. Нажми «Позвонить» ещё раз.'));
     } else if (reason.contains('quota') || reason.contains('resource')) {
-      _hangUp(reason: 'Бесплатные голосовые мозги сейчас перегружены 😵 Попробуй позже.');
+      _hangUp(reason: tr('Бесплатные голосовые мозги сейчас перегружены 😵 Попробуй позже.'));
     } else {
-      _hangUp(reason: 'Связь оборвалась 📵 Проверь интернет и набери ещё раз.');
+      _hangUp(reason: tr('Связь оборвалась 📵 Проверь интернет и набери ещё раз.'));
     }
   }
 
@@ -336,7 +337,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       setState(() {
         _phase = _Phase.ended;
         _error = reason;
-        _status = reason == null ? 'Сохраняю разговор…' : 'Звонок завершён';
+        _status = reason == null ? tr('Сохраняю разговор…') : tr('Звонок завершён');
       });
     }
     await _micSub?.cancel();
@@ -368,7 +369,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       if (id is String) _convId = id;
     } catch (_) {
       if (mounted && _error == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Расшифровку звонка сохранить не вышло')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Расшифровку звонка сохранить не вышло'))));
       }
     }
   }
@@ -425,9 +426,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
                 child: Column(
                   children: [
-                    const Text('Кореш с района', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                    Text(tr('Кореш с района'), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
-                    Text(ended ? 'звонок завершён' : _time, style: const TextStyle(color: Colors.white54)),
+                    Text(ended ? tr('звонок завершён') : _time, style: const TextStyle(color: Colors.white54)),
                     const Spacer(),
                     AnimatedBuilder(
                       animation: _pulse,
@@ -478,7 +479,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
                         children: [
                           _RoundButton(
                             icon: _muted ? Icons.mic_off : Icons.mic,
-                            label: _muted ? 'Включить' : 'Замьютить',
+                            label: _muted ? tr('Включить') : tr('Замьютить'),
                             color: _muted ? Colors.white : Colors.white24,
                             iconColor: _muted ? Colors.black : Colors.white,
                             onTap: () {
@@ -492,7 +493,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
                           ),
                           _RoundButton(
                             icon: Icons.call_end,
-                            label: 'Завершить',
+                            label: tr('Завершить'),
                             color: Colors.redAccent,
                             iconColor: Colors.white,
                             onTap: () => _hangUp(),
@@ -500,7 +501,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
                         ],
                       )
                     else
-                      FilledButton(onPressed: () => Navigator.of(context).pop(_convId), child: const Text('Вернуться в чат')),
+                      FilledButton(onPressed: () => Navigator.of(context).pop(_convId), child: Text(tr('Вернуться в чат'))),
                   ],
                 ),
               ),
