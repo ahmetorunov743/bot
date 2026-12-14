@@ -12,3 +12,4 @@
 *.jks
 *.keystore
 _play_keys/
+release/
