@@ -1143,7 +1143,7 @@ class _CodeBlock extends StatelessWidget {
       decoration: BoxDecoration(color: const Color(0xFF16161A), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
-          padding: const EdgeInsets.only(left: 12),
+          padding: const EdgeInsetsDirectional.only(start: 12),
           decoration: const BoxDecoration(color: Color(0xFF232329), borderRadius: BorderRadius.vertical(top: Radius.circular(14))),
           child: Row(children: [
             Text(seg.lang.isEmpty ? tr('текст') : seg.lang, style: const TextStyle(color: Colors.white54, fontSize: 12)),
@@ -1163,10 +1163,14 @@ class _CodeBlock extends StatelessWidget {
             ),
           ]),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.all(12),
-          child: SelectableText(seg.code, style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: Color(0xFFEDEDED), height: 1.4)),
+        // код всегда слева направо, даже в арабском интерфейсе — иначе прокрутка стартует справа и режет начало строк
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(12),
+            child: SelectableText(seg.code, textAlign: TextAlign.left, style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: Color(0xFFEDEDED), height: 1.4)),
+          ),
         ),
       ]),
     );
