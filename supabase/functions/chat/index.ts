@@ -7,7 +7,7 @@ import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools
 import { askOpenRouter, isOrChoice } from "./openrouter.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
 import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
-import { charge, LIMIT_REPLY, effectivePlan, modelWeight, MONTH_TOKENS, monthUsed, type Plan } from "./plans.ts";
+import { checkBudget, claudeMicro, effectivePlan, isPaid, limitError, limitReply, type Plan, spend, tierOf } from "./plans.ts";
 
 // Бесплатным — дешёвая модель, премиуму — умная
 const MODEL_FREE = Deno.env.get("KORESH_MODEL_FREE") ?? "claude-haiku-5-5";
@@ -16,7 +16,6 @@ const MODEL_PREMIUM = Deno.env.get("KORESH_MODEL_PREMIUM") ?? "claude-opus-5-5";
 const MODEL_PLUS = Deno.env.get("KORESH_MODEL_PLUS") ?? "claude-sonnet-5-5";
 const MODEL_PRO = Deno.env.get("KORESH_MODEL_PRO") ?? "claude-sonnet-5-5";
 const PAID_REPLY_TOKENS = Number(Deno.env.get("PAID_REPLY_MAX_TOKENS") ?? "8000");
-const FREE_DAILY_LIMIT = Number(Deno.env.get("FREE_DAILY_LIMIT") ?? "30");
 const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
 const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
 // Предохранитель кошелька: сколько сообщений в сутки на ВЕСЬ сервис
@@ -60,9 +59,9 @@ const flat = (ms: CMsg[]): Msg[] => ms.map((m) => ({
   // deno-lint-ignore no-explicit-any
   content: typeof m.content === "string" ? m.content : m.content.map((b: any) => b.type === "text" ? b.text : b.type === "image" ? "[фото]" : "[PDF]").join("\n"),
 }));
-// Счётчик расхода за один запрос (токены уже с множителем цены модели)
-type Meter = { tokens: number; effort: "low" | "medium"; fast?: boolean };
-const noMeter = (): Meter => ({ tokens: 0, effort: "low", fast: true });
+// Счётчик цены запроса: µ$ (1 $ = 1 000 000), токены и модель — для журнала расходов
+type Meter = { micro: number; tin: number; tout: number; model?: string; effort: "low" | "medium"; fast?: boolean };
+const noMeter = (): Meter => ({ micro: 0, tin: 0, tout: 0, effort: "low", fast: true });
 
 // Gemini через REST: роли user/model, системный промпт отдельно
 async function askGemini(system: string, messages: Msg[], maxTokens: number, meter: Meter): Promise<string | null> {
@@ -114,7 +113,11 @@ async function askGeminiModel(model: string, system: string, messages: Msg[], ma
   if (!res.ok) throw new Error(`gemini ${res.status}: ${(await res.text()).slice(0, 500)}`);
   const data = await res.json();
   const um = data.usageMetadata ?? {};
-  meter.tokens += Number(um.promptTokenCount ?? 0) + Number(um.candidatesTokenCount ?? 0) + Number(um.thoughtsTokenCount ?? 0);
+  const gin = Number(um.promptTokenCount ?? 0), gout = Number(um.candidatesTokenCount ?? 0) + Number(um.thoughtsTokenCount ?? 0);
+  meter.tin += gin;
+  meter.tout += gout;
+  meter.model = model;
+  meter.micro += 0.1 * gin + 0.4 * gout; // ориентир — цена Flash-Lite
   if (data.promptFeedback?.blockReason) return null;
   const cand = data.candidates?.[0];
   if (!cand || cand.finishReason === "SAFETY") return null;
@@ -148,7 +151,11 @@ async function askGroq(system: string, messages: Msg[], maxTokens: number, meter
         });
         if (!res.ok) throw new Error(`groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
         const data = await res.json();
-        meter.tokens += Number(data.usage?.prompt_tokens ?? 0) + Number(data.usage?.completion_tokens ?? 0);
+        const qin = Number(data.usage?.prompt_tokens ?? 0), qout = Number(data.usage?.completion_tokens ?? 0);
+        meter.tin += qin;
+        meter.tout += qout;
+        meter.model = model;
+        meter.micro += 0.15 * qin + 0.6 * qout;
         const text = String(data.choices?.[0]?.message?.content ?? "").trim();
         return text || null;
       } catch (e) {
@@ -189,8 +196,11 @@ async function ask(model: string, system: string, messages: CMsg[], maxTokens: n
   }
   const res = await anthropic!.beta.messages.create(params);
   const u = res.usage ?? {};
-  meter.tokens += modelWeight(model) * (Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) +
-    Number(u.cache_creation_input_tokens ?? 0) + 5 * Number(u.output_tokens ?? 0));
+  const served = String(res.model ?? model); // при серверном фолбэке ответить могла другая модель
+  meter.micro += claudeMicro(served, u);
+  meter.tin += Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0);
+  meter.tout += Number(u.output_tokens ?? 0);
+  meter.model = served;
   if (res.stop_reason === "refusal") return null;
   // deno-lint-ignore no-explicit-any
   const text = res.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
@@ -295,11 +305,14 @@ Deno.serve(withCors(async (req) => {
   if (!profile) return json({ error: "profile", reply: "Бля, не смог тебя найти. Перезапусти приложение." }, 500);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован за нарушение правил. Вопросы — в техподдержку." }, 403);
   const plan: Plan = await effectivePlan(admin, profile);
-  const paid = plan !== "free";
-  let monthTokens = 0;
-  if (paid) {
-    monthTokens = await monthUsed(admin, userId);
-    if (monthTokens >= MONTH_TOKENS[plan]) return json({ error: "month_limit", reply: LIMIT_REPLY }, 429);
+  const paid = isPaid(plan);
+  // Бюджет тарифа: месяц + текущая порция. Цифры юзеру не показываем.
+  try {
+    const b = await checkBudget(admin, userId, plan);
+    if (!b.ok) return json({ error: limitError(b), reply: limitReply(b), resets_at: b.ends }, 429);
+  } catch (e) {
+    console.error("budget", String(e));
+    return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
   }
 
   // 3. Лимит
@@ -307,23 +320,19 @@ Deno.serve(withCors(async (req) => {
   if (usageErr || !bump) return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
   // deno-lint-ignore no-explicit-any
   const { day_count: used, minute_count: perMinute, global_count: globalUsed } = bump as any;
-  const dailyLimit = profile.is_premium ? PREMIUM_DAILY_LIMIT : FREE_DAILY_LIMIT;
+  // Бюджет держит основной лимит; дневной счётчик — только предохранитель от ботов
+  const dailyLimit = PREMIUM_DAILY_LIMIT;
   if (perMinute > PER_MINUTE_LIMIT) {
     return json({ error: "flood", reply: "Тормози, брат, ты строчишь как пулемёт 😅 Дай минутку." }, 429);
   }
-  // Платных не режем дневными лимитами — их держит месячный запас токенов
+  // Общий предохранитель на весь сервис — только для бесплатных
   if (!paid && globalUsed > GLOBAL_DAILY_LIMIT) {
     console.error("GLOBAL_DAILY_LIMIT reached", globalUsed);
     await admin.rpc("refund_usage", { p_user: userId });
     return json({ error: "global_limit", reply: "Брат, сегодня на районе аншлаг, я заебался 😵 Загляни завтра." }, 503);
   }
-  if (!paid && used > dailyLimit) {
-    return json({
-      error: "limit",
-      reply: profile.is_premium
-        ? "Брат, даже для премиума на сегодня хватит 😅 Завтра продолжим."
-        : "Брат, на сегодня бесплатные сообщения всё 😅 Завтра продолжим, или подключай премиум.",
-    }, 429);
+  if (used > dailyLimit) {
+    return json({ error: "window_limit", reply: "Брат, на сегодня хватит 😅 Завтра продолжим." }, 429);
   }
 
   // 4. Диалог: чужой или удалённый = как будто его нет, создадим новый
@@ -360,7 +369,7 @@ Deno.serve(withCors(async (req) => {
     // Платным по умолчанию — лучшая модель; «быстрая» по выбору юзера. Бесплатным — только быстрая.
     const smart = paid && profile.model_pref !== "fast";
     const model = !smart ? MODEL_FREE
-      : plan === "pro" ? (profile.is_premium && profile.plan !== "pro" ? MODEL_PREMIUM : MODEL_PRO)
+      : tierOf(plan) === "pro" ? (profile.is_premium && profile.plan !== "pro" ? MODEL_PREMIUM : MODEL_PRO)
       : MODEL_PLUS;
     meter.effort = smart ? "medium" : "low";
     meter.fast = !smart;
@@ -374,7 +383,7 @@ Deno.serve(withCors(async (req) => {
     let userContent: string | Block[] = asked;
     let needsClaude = false;
     if (atts.length) {
-      const got = await loadAttachments(admin, atts, paid, (t) => meter.tokens += t);
+      const got = await loadAttachments(admin, atts, paid, (t) => meter.micro += t);
       const full = [got.text, asked].filter(Boolean).join("\n\n");
       needsClaude = got.needsClaude;
       userContent = got.needsClaude ? [...got.blocks, { type: "text", text: full }] : full;
@@ -396,7 +405,7 @@ Deno.serve(withCors(async (req) => {
     };
     reply = await brain();
     // Модель может вызвать инструменты: GitHub (только чтение), поиск, калькулятор, рисование
-    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.tokens += t, images, docs, searches };
+    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.micro += t, images, docs, searches };
     for (let i = 0; reply && i < MAX_TOOL_CALLS; i++) {
       const gh = ghToken ? parseToolCall(reply) : null;
       const bi = gh ? null : parseBuiltinCall(reply);
@@ -432,10 +441,8 @@ Deno.serve(withCors(async (req) => {
   // Картинки — служебной строкой, приложение покажет их под ответом
   if (images.length) reply += "\n\n" + images.map((p) => `[[img:${p}]]`).join("\n");
   if (docs.length) reply += "\n\n" + docs.map((d) => `[[doc:${d.path}|${d.name}]]`).join("\n");
-  if (paid) {
-    await charge(admin, userId, meter.tokens);
-    monthTokens += meter.tokens;
-  }
+  // Списываем реальную цену (у всех тарифов) и пишем в журнал расходов
+  await spend(admin, userId, plan, { kind: "chat", micro: meter.micro, model: meter.model, tin: meter.tin, tout: meter.tout, images: images.length });
 
   // Сохраняем пару только после успешного ответа, чтобы история не ломалась.
   // Вложения — служебными строками, приложение покажет превью
@@ -475,8 +482,10 @@ Deno.serve(withCors(async (req) => {
 
   // 5b. Общая база знаний: факты из этого поиска (с источником) — фоном, юзер не ждёт
   if (searches.length) {
-    const learn = learnFromSearches(admin, userId, searches, (sys, u) => ask(MODEL_FREE, sys, [{ role: "user", content: u }], 1200))
-      .catch((e) => console.error("learn error", String(e).slice(0, 200)));
+    const lm = noMeter();
+    const learn = learnFromSearches(admin, userId, searches, (sys, u) => ask(MODEL_FREE, sys, [{ role: "user", content: u }], 1200, lm))
+      .catch((e) => console.error("learn error", String(e).slice(0, 200)))
+      .finally(() => lm.micro ? spend(admin, userId, plan, { kind: "facts", micro: lm.micro, model: lm.model, tin: lm.tin, tout: lm.tout }) : null);
     // @ts-ignore EdgeRuntime есть в Supabase
     EdgeRuntime.waitUntil(learn);
   }
@@ -486,14 +495,16 @@ Deno.serve(withCors(async (req) => {
     const recent = [...history.slice(-20), { role: "user", content: markersToText(savedText) }, { role: "assistant", content: reply }]
       .map((m) => `${m.role === "user" ? "Он" : "Kimaro"}: ${m.content}`)
       .join("\n");
+    const fm = noMeter();
     const job = ask(MODEL_FREE, FACTS_PROMPT, [{
       role: "user",
       content: `Текущие заметки:\n${profile.facts || "(пусто)"}\n\nПереписка:\n${recent}`,
-    }], 1500)
+    }], 1500, fm)
       .then(async (facts) => {
         if (facts) await admin.from("profiles").update({ facts: facts.slice(0, 4000) }).eq("id", userId);
       })
-      .catch((e) => console.error("facts error", e));
+      .catch((e) => console.error("facts error", e))
+      .finally(() => fm.micro ? spend(admin, userId, plan, { kind: "facts", micro: fm.micro, model: fm.model, tin: fm.tin, tout: fm.tout }) : null);
     // @ts-ignore EdgeRuntime есть в Supabase
     EdgeRuntime.waitUntil(job);
   }
@@ -503,8 +514,7 @@ Deno.serve(withCors(async (req) => {
     conversation_id: conv.id,
     user_message_id: savedUser?.id,
     message_id: savedBot?.id,
-    left: paid || profile.is_premium ? null : Math.max(0, dailyLimit - used),
+    left: null, // остаток юзеру не показываем
     plan,
-    month_left: paid ? Math.max(0, Math.round(MONTH_TOKENS[plan] - monthTokens)) : null,
   });
 }));

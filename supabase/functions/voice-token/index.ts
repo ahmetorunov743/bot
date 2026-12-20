@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt } from "./persona.ts";
-import { charge, effectivePlan, MONTH_TOKENS, monthUsed, type Plan, VOICE_TOKENS_PER_MIN } from "./plans.ts";
+import { checkBudget, effectivePlan, isPaid, limitError, limitReply, type Plan, spend, unitMicro } from "./plans.ts";
 
 // Голосовой режим Кореша через Gemini Live.
 // action "token": проверяет лимиты и выдаёт одноразовый ephemeral-токен,
@@ -13,7 +13,6 @@ const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
 const VOICE_MODEL = Deno.env.get("VOICE_MODEL") ?? "gemini-4-live";
 // Голос звонка по выбору юзера (profiles.voice): мужской/женский, низкий/высокий
 const LIVE_VOICES: Record<string, string> = { m_low: "Orus", m_high: "Puck", f_low: "Kore", f_high: "Leda" };
-const FREE_DAILY_LIMIT = Number(Deno.env.get("FREE_DAILY_LIMIT") ?? "30");
 const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
 const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
 const GLOBAL_DAILY_LIMIT = Number(Deno.env.get("GLOBAL_DAILY_LIMIT") ?? "3000");
@@ -101,20 +100,17 @@ Deno.serve(withCors(async (req) => {
   if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован. Вопросы — в техподдержку." }, 403);
   const plan: Plan = await effectivePlan(admin, profile);
-  const paid = plan !== "free";
-  let monthTokens = 0;
-  if (paid) {
-    monthTokens = await monthUsed(admin, userId);
-    if (monthTokens + VOICE_TOKENS_PER_MIN > MONTH_TOKENS[plan]) {
-      return json({ error: "month_limit", reply: "Брат, запас по подписке на этот месяц кончился. Обновится 1-го числа." }, 429);
-    }
-  }
+  const paid = isPaid(plan);
+  // Бюджет тарифа: должно хватать хотя бы на предоплаченные минуты
+  const budget = await checkBudget(admin, userId, plan, unitMicro("voice_min", PREPAID_MIN) / 1_000_000).catch(() => null);
+  if (!budget) return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
+  if (!budget.ok) return json({ error: limitError(budget), reply: limitReply(budget), resets_at: budget.ends }, 429);
 
   const { data: bump, error: usageErr } = await admin.rpc("bump_all", { p_user: userId }).single();
   if (usageErr || !bump) return json({ error: "usage", reply: "Сервер прихуел, повтори через минутку." }, 500);
   // deno-lint-ignore no-explicit-any
   const { day_count: used, minute_count: perMinute, global_count: globalUsed } = bump as any;
-  const dailyLimit = profile.is_premium ? PREMIUM_DAILY_LIMIT : FREE_DAILY_LIMIT;
+  const dailyLimit = PREMIUM_DAILY_LIMIT; // предохранитель от ботов, основной лимит — бюджет
   if (perMinute > PER_MINUTE_LIMIT) {
     return json({ error: "flood", reply: "Тормози, брат, слишком часто звонишь. Дай минутку." }, 429);
   }
@@ -122,12 +118,10 @@ Deno.serve(withCors(async (req) => {
     await admin.rpc("refund_usage", { p_user: userId });
     return json({ error: "global_limit", reply: "Брат, сегодня на районе аншлаг. Набери завтра." }, 503);
   }
-  if (!paid && used > dailyLimit) {
+  if (used > dailyLimit) {
     return json({
-      error: "limit",
-      reply: profile.is_premium
-        ? "Брат, на сегодня лимит даже для премиума всё. Завтра созвонимся."
-        : "Брат, бесплатный лимит на сегодня кончился. Завтра созвонимся, или подключай премиум.",
+      error: "window_limit",
+      reply: "Брат, на сегодня хватит. Завтра созвонимся.",
     }, 429);
   }
 
@@ -211,7 +205,7 @@ Deno.serve(withCors(async (req) => {
   }
 
   const { data: call } = await admin.from("voice_calls").insert({ user_id: userId, conversation_id: convRef }).select("id").single();
-  if (paid) await charge(admin, userId, PREPAID_MIN * VOICE_TOKENS_PER_MIN);
+  await spend(admin, userId, plan, { kind: "voice", micro: unitMicro("voice_min", PREPAID_MIN), model: VOICE_MODEL });
 
   return json({
     token: tok.name, // одноразовый, живёт минуты; ключ Gemini остаётся на сервере
@@ -219,7 +213,7 @@ Deno.serve(withCors(async (req) => {
     call_id: call?.id,
     conversation_id: convRef,
     expires_at: new Date(now + CALL_MINUTES * 60_000).toISOString(),
-    left: paid || profile.is_premium ? null : Math.max(0, dailyLimit - used),
+    left: null,
     plan,
   });
 }));
@@ -235,12 +229,12 @@ async function save(userId: string, body: any, convId: string | null) {
     .select("id, conversation_id, created_at").maybeSingle();
   if (!call) return json({ error: "call", reply: "Этот звонок уже сохранён или устарел." }, 409);
 
-  // Платным списываем звонок по факту (время считает сервер, максимум 10 минут; 2 минуты уже списаны)
+  // Списываем звонок по факту (время считает сервер, максимум 10 минут; предоплаченные минуты уже списаны)
   const { data: profile } = await admin.from("profiles").select("plan, plan_until, is_premium, banned").eq("id", userId).maybeSingle();
-  if ((await effectivePlan(admin, profile)) !== "free") {
-    const secs = Math.min(CALL_MINUTES * 60, Math.max(0, (Date.now() - Date.parse(call.created_at)) / 1000));
-    await charge(admin, userId, (secs / 60 - PREPAID_MIN) * VOICE_TOKENS_PER_MIN, secs);
-  }
+  const plan = await effectivePlan(admin, profile);
+  const secs = Math.min(CALL_MINUTES * 60, Math.max(0, (Date.now() - Date.parse(call.created_at)) / 1000));
+  const extraMin = secs / 60 - PREPAID_MIN;
+  if (extraMin > 0) await spend(admin, userId, plan, { kind: "voice", micro: unitMicro("voice_min", extraMin), model: VOICE_MODEL });
 
   const turns = (Array.isArray(body.turns) ? body.turns : [])
     // deno-lint-ignore no-explicit-any

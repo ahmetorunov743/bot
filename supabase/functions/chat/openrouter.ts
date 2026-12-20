@@ -4,7 +4,6 @@
 
 export const OR_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
 // Сколько наших «токенов подписки» списывать за $1 реальной стоимости (1 ед. ≈ $0.000001, как у Claude-весов)
-const UNITS_PER_USD = Number(Deno.env.get("OPENROUTER_UNITS_PER_USD") ?? "1000000");
 
 type Family = { label: string; re: RegExp; fallback: string[] };
 // Порядок в fallback — запасные id, если каталог не загрузился. Ручная правка: секрет OPENROUTER_MODEL_<КЛЮЧ>.
@@ -49,7 +48,7 @@ async function candidates(key: string): Promise<string[]> {
 }
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Meter = { tokens: number; effort: "low" | "medium"; fast?: boolean };
+type Meter = { micro: number; tin: number; tout: number; model?: string; effort: "low" | "medium"; fast?: boolean };
 
 export async function askOpenRouter(key: string, system: string, messages: Msg[], maxTokens: number, meter: Meter): Promise<string | null> {
   const ids = await candidates(key);
@@ -76,10 +75,13 @@ export async function askOpenRouter(key: string, system: string, messages: Msg[]
   if (!res.ok) throw new Error(`openrouter ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data = await res.json();
   const cost = Number(data.usage?.cost ?? NaN);
-  meter.tokens += Number.isFinite(cost) && cost > 0
-    ? cost * UNITS_PER_USD
-    // Стоимость не пришла — считаем как Sonnet, чтобы не раздавать бесплатно
-    : 3 * (Number(data.usage?.prompt_tokens ?? 0) + 5 * Number(data.usage?.completion_tokens ?? 0));
+  const tin = Number(data.usage?.prompt_tokens ?? 0), tout = Number(data.usage?.completion_tokens ?? 0);
+  meter.tin += tin;
+  meter.tout += tout;
+  meter.model = String(data.model ?? ids[0]);
+  meter.micro += Number.isFinite(cost) && cost > 0
+    ? cost * 1_000_000 // реальная цена от OpenRouter, $ → µ$
+    : 2 * tin + 10 * tout; // цена не пришла — считаем как Sonnet, чтобы не раздавать бесплатно
   console.log("openrouter", key, "->", String(data.model ?? ids[0]));
   const text = String(data.choices?.[0]?.message?.content ?? "").trim();
   return text || null;

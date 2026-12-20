@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { effectivePlan, launchMode, MONTH_TOKENS, monthUsed } from "./plans.ts";
+import { config, effectivePlan, launchMode } from "./plans.ts";
 
 // Админка Кореша: жалобы, техподдержка, статистика, подписки и бан.
 // Пускает ТОЛЬКО тех, кто есть в таблице public.admins (проверка на сервере при каждом запросе).
@@ -78,6 +78,7 @@ Deno.serve(withCors(async (req) => {
       admin.from("reports").select("category").gt("created_at", since30).limit(5000),
     ]);
     const { data: feat } = await admin.from("feature_global").select("feature, count").eq("day", today);
+    const { data: costs } = await admin.rpc("cost_summary");
     const has = (k: string) => Boolean(Deno.env.get(k));
     const byCategory: Record<string, number> = {};
     for (const r of recent.data ?? []) {
@@ -96,6 +97,7 @@ Deno.serve(withCors(async (req) => {
       searches_today: feat?.find((f) => f.feature === "search")?.count ?? 0,
       images_today: feat?.find((f) => f.feature === "image")?.count ?? 0,
       launch_mode: await launchMode(admin),
+      costs_month: costs ?? [],
       // Какие ключи вставлены (только да/нет — сами ключи никогда не отдаём)
       services: {
         claude: has("ANTHROPIC_API_KEY"), groq: has("GROQ_API_KEY"), gemini: has("GEMINI_API_KEY"),
@@ -157,9 +159,11 @@ Deno.serve(withCors(async (req) => {
     const { data: p } = await admin.from("profiles").select("id, name, plan, plan_until, banned, is_premium, created_at").eq("id", id).maybeSingle();
     if (!p) return json({ error: "not_found" }, 404);
     const plan = await effectivePlan(admin, p);
-    const used = await monthUsed(admin, id);
+    // deno-lint-ignore no-explicit-any
+    const { data: bs } = await admin.rpc("budget_status", { p_user: id, p_window_hours: config().window_hours }).single() as { data: any };
+    const used = Number(bs?.month_spent ?? 0);
     const { count: reports } = await admin.from("reports").select("id", { count: "exact", head: true }).eq("user_id", id);
-    return json({ user: { ...p, email: await emailOf(id), effective_plan: plan, month_used: used, month_budget: MONTH_TOKENS[plan], reports: reports ?? 0 } });
+    return json({ user: { ...p, email: await emailOf(id), effective_plan: plan, month_used_usd: used, month_budget_usd: config().plans[plan]?.budget_usd ?? 0, images_month: Number(bs?.images ?? 0), reports: reports ?? 0 } });
   }
 
   // Режим запуска: пока включён, у всех минимум Plus и оплата в приложении спрятана
@@ -173,7 +177,7 @@ Deno.serve(withCors(async (req) => {
 
   if (action === "set_plan") {
     const id = typeof b.user_id === "string" && UUID_RE.test(b.user_id) ? b.user_id : null;
-    const plan = ["free", "plus", "pro"].includes(b.plan) ? b.plan : null;
+    const plan = ["free", "plus", "pro", "business_director", "business_member"].includes(b.plan) ? b.plan : null;
     const days = Number(b.days);
     if (!id || !plan || (plan !== "free" && (!Number.isInteger(days) || days < 1 || days > 400))) return json({ error: "bad" }, 400);
     const until = plan === "free" ? null : new Date(Date.now() + days * 86400_000).toISOString();

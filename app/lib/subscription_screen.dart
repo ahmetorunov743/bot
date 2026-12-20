@@ -5,37 +5,37 @@ import 'billing.dart';
 import 'main.dart';
 import 'support.dart';
 import 'theme.dart';
+import 'trial_reminder.dart';
 import 'i18n.dart';
 
 class _PlanInfo {
-  const _PlanInfo(this.id, this.title, this.price, this.tokens, this.points, {this.yearly = false, this.trial = false});
+  const _PlanInfo(this.id, this.title, this.price, this.points, {this.yearly = false, this.trial = false});
   final String id;
   final String title;
   final String price; // запасная цена, если Google Play не ответил
-  final int tokens;
   final List<String> points;
   final bool yearly; // есть годовая со скидкой 20%
-  final bool trial; // есть 3 дня бесплатно
+  final bool trial; // есть 7 дней бесплатно
 }
 
 List<_PlanInfo> get _plans => [
-  _PlanInfo('free', 'Free', tr('Бесплатно'), 0, [
-    tr('Сообщения каждый день — лимит обновляется ежедневно'),
+  _PlanInfo('free', 'Free', tr('Бесплатно'), [
+    tr('Сообщения каждый день'),
     tr('Kimaro помнит, что ты о себе рассказываешь'),
-    tr('Звонки и озвучка — понемногу'),
-    tr('Простые файлы: PDF, HTML, CSS, PHP'),
+    tr('Картинки и звонки — понемногу'),
+    tr('Фото и файлы в чате, простые файлы: PDF, HTML, CSS, PHP'),
   ]),
-  _PlanInfo('plus', 'Plus', tr('\$7.5 / месяц'), 1000000, [
-    tr('В несколько раз больше сообщений, чем на Free'),
-    tr('Думает дольше и отвечает подробнее и увереннее'),
-    tr('Хранилище для твоих файлов — открываешь в один клик'),
-    tr('Больше картинок, звонки и живая озвучка'),
+  _PlanInfo('plus', 'Plus', tr('\$7.5 / месяц'), [
+    tr('Лимит в 4 раза больше, чем на Free'),
+    tr('В 4 раза больше картинок'),
+    tr('Надёжное хранилище для твоих файлов'),
+    tr('Думает дольше и отвечает подробнее, живая озвучка'),
   ], trial: true),
-  _PlanInfo('pro', 'Pro', tr('\$20 / месяц'), 6000000, [
-    tr('Больше всего сообщений — для работы каждый день'),
-    tr('Премиум-модели на выбор, включая самую умную'),
-    tr('В разы больше картинок и места для файлов'),
-    tr('Длинные звонки, сайты, код и плагины'),
+  _PlanInfo('pro', 'Pro', tr('\$20 / месяц'), [
+    tr('Лимит в 3 раза больше, чем на Plus'),
+    tr('В 2 раза больше картинок, чем на Plus'),
+    tr('В 3 раза больше места для файлов, чем на Plus'),
+    tr('Премиум-модели, длинные звонки, код и плагины'),
   ], yearly: true, trial: true),
 ];
 
@@ -61,7 +61,8 @@ class SubscriptionScreen extends StatefulWidget {
 
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
   BillingState _st = const BillingState();
-  int _used = 0;
+  String _level = 'ok'; // ok | low | out_window | out_month — без цифр
+  DateTime? _resets;
   bool _loading = true;
   String _period = 'month'; // месяц или год (для Pro и Бизнеса)
 
@@ -99,16 +100,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 5)));
 
   Future<void> _load() async {
-    final uid = supa.auth.currentUser!.id;
     try {
       final st = await Billing.loadState();
-      final now = DateTime.now();
-      final month = '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
-      final u = await supa.from('plan_usage').select('tokens, voice_seconds').eq('user_id', uid).eq('month', month).maybeSingle();
+      final rows = await supa.rpc('my_allowance') as List?;
+      final a = rows != null && rows.isNotEmpty ? rows.first as Map : const {};
       if (!mounted) return;
       setState(() {
         _st = st;
-        _used = (u?['tokens'] as num?)?.toInt() ?? 0;
+        _level = (a['level'] as String?) ?? 'ok';
+        _resets = DateTime.tryParse(a['window_ends'] as String? ?? '')?.toLocal();
         _loading = false;
       });
     } catch (_) {
@@ -175,6 +175,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               },
               child: ListView(padding: const EdgeInsets.all(16), children: [
                 if (_st.launchMode) _launchBanner(k),
+                TrialReminder(state: _st),
                 _currentCard(k, current),
                 const SizedBox(height: 16),
                 if (!_st.launchMode) ...[
@@ -185,9 +186,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 if (showBusiness) _businessCard(k),
                 const SizedBox(height: 8),
                 Text(
-                  tr('Запас общий на всё: переписку, файлы, картинки, звонки и озвучку. Звонки и умные модели расходуют его быстрее. Подробно — в «Условиях использования».{0}', [
+                  tr('Лимит общий на всё: переписку, файлы, картинки, звонки и озвучку. Он обновляется в течение дня, а умные модели и звонки расходуют его быстрее. Подробно — в «Условиях использования».{0}', [
                     Billing.supported
-                        ? '\n\n${tr('Оплата через Google Play. Подписка продлевается сама, отменить можно в любой момент: Google Play → Платежи и подписки → Подписки. Пробный период — 3 дня, отменишь до конца — ничего не спишется.')}'
+                        ? '\n\n${tr('Оплата через Google Play. Пробный период — 7 дней: Google попросит привязать карту, но до конца пробного ничего не спишет. За сутки до конца мы напомним, и ты решишь — оставить подписку или отменить. Отменить можно в любой момент: Google Play → Платежи и подписки → Подписки.')}'
                         : ''
                   ]),
                   style: TextStyle(color: k.muted, fontSize: 13),
@@ -228,24 +229,31 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           ),
         if (eff == 'business_director' && biz != null)
           Text(tr('Мест: директоров {0}, исполнителей {1}', [biz['directors'] ?? 0, biz['members'] ?? 0]), style: TextStyle(color: k.muted)),
-        if (current.tokens > 0 && !_st.isBusiness) ...[
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-                value: (_used / current.tokens).clamp(0.0, 1.0), minHeight: 10, color: kAccent, backgroundColor: Theme.of(context).scaffoldBackgroundColor),
+        const SizedBox(height: 10),
+        // Без цифр и без полоски: только «в норме / скоро закончится / закончился»
+        Row(children: [
+          Icon(
+            _level == 'ok' ? Icons.check_circle_rounded : _level == 'low' ? Icons.error_outline_rounded : Icons.hourglass_bottom_rounded,
+            size: 18,
+            color: _level == 'ok' ? Colors.green : kAccent,
           ),
-          const SizedBox(height: 8),
-          // Без цифр: только «в норме / скоро закончится / закончился»
-          Text(
-            _used >= current.tokens
-                ? tr('Запас на этот месяц закончился — обновится 1-го числа')
-                : _used >= current.tokens * 0.8
-                    ? tr('Запас скоро закончится — обновится 1-го числа')
-                    : tr('Запас в норме. Обновляется 1-го числа'),
-            style: TextStyle(color: k.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              switch (_level) {
+                'out_month' => tr('Лимит на этот месяц закончился — обновится 1-го числа'),
+                'out_window' => _resets != null
+                    ? tr('Лимит на сейчас закончился — обновится в {0}', [
+                        '${_resets!.hour.toString().padLeft(2, '0')}:${_resets!.minute.toString().padLeft(2, '0')}'
+                      ])
+                    : tr('Лимит на сейчас закончился — скоро обновится'),
+                'low' => tr('Лимит скоро закончится'),
+                _ => tr('Лимит в норме'),
+              },
+              style: TextStyle(color: k.muted),
+            ),
           ),
-        ],
+        ]),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 4, children: [
           if (Billing.supported && isPlay)
@@ -321,7 +329,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         if (!_st.launchMode && (_trialAvailable(p) || (p.yearly && _period == 'year'))) ...[
           const SizedBox(height: 6),
           Wrap(spacing: 6, children: [
-            if (_trialAvailable(p)) _badge(tr('3 дня бесплатно')),
+            if (_trialAvailable(p)) _badge(tr('7 дней бесплатно')),
             if (p.yearly && _period == 'year') _badge(tr('−20% за год')),
           ]),
         ],
@@ -347,7 +355,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     : Text(switchPeriod
                         ? (_period == 'year' ? tr('Перейти на оплату за год') : tr('Перейти на помесячную оплату'))
                         : _trialAvailable(p) && Billing.supported && eff == 'free'
-                            ? tr('Попробовать 3 дня бесплатно')
+                            ? tr('Попробовать 7 дней бесплатно')
                             : eff == 'free'
                                 ? tr('Подключить {0}', [p.title])
                                 : tr('Перейти на {0}', [p.title])),

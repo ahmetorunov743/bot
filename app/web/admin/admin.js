@@ -50,6 +50,13 @@
     const sv = el('div', { class: 'card', style: 'grid-column:1/-1' }, el('b', { text: 'Ключи на сервере' }));
     for (const [k, on] of Object.entries(s.services || {})) sv.append(el('div', { text: (on ? '✅ ' : '⚪ ') + (SV[k] || k) }));
     box.append(sv);
+    // Реальные расходы за месяц (видишь только ты)
+    const costs = s.costs_month || [];
+    const total = costs.reduce((n, c) => n + Number(c.cost_usd || 0), 0);
+    const cc = el('div', { class: 'card', style: 'grid-column:1/-1' }, el('b', { text: 'Расходы за месяц: $' + total.toFixed(2) }));
+    if (!costs.length) cc.append(el('div', { class: 'muted', text: 'Пока пусто' }));
+    for (const c of costs) cc.append(el('div', { text: c.plan + ' · ' + c.kind + ' — ' + c.requests + ' запр. · $' + Number(c.cost_usd).toFixed(3) }));
+    box.append(cc);
     // Режим запуска: всё бесплатно (у всех Plus), оплата спрятана
     const on = s.launch_mode === true;
     box.append(el('div', { class: 'card', style: 'grid-column:1/-1' },
@@ -97,15 +104,15 @@
     const box = $('user'); box.replaceChildren(); err('');
     let u;
     try { ({ user: u } = await call({ action: 'find_user', query: $('q').value.trim() })); } catch (e) { box.append(el('p', { class: 'muted', text: 'Не найден.' })); return; }
-    const plan = el('select', {}, ...['free', 'plus', 'pro'].map((p) => el('option', { value: p, text: p })));
+    const plan = el('select', {}, ...['free', 'plus', 'pro', 'business_director', 'business_member'].map((p) => el('option', { value: p, text: p })));
     plan.value = u.plan;
     const days = el('input', { type: 'number', min: '1', max: '400', value: '30', style: 'width:90px' });
-    const pct = u.month_budget ? Math.min(100, Math.round(u.month_used / u.month_budget * 100)) : 0;
+    const pct = u.month_budget_usd ? Math.min(100, Math.round(u.month_used_usd / u.month_budget_usd * 100)) : 0;
     box.append(
       el('p', { text: (u.email || '') + ' · ' + (u.name || 'без имени') }),
       el('p', { class: 'muted', text: 'id ' + u.id + ' · с ' + new Date(u.created_at).toLocaleDateString('ru-RU') + ' · жалоб: ' + u.reports }),
       el('p', { text: 'Тариф: ' + u.effective_plan + (u.plan_until ? ' до ' + new Date(u.plan_until).toLocaleDateString('ru-RU') : '') + (u.banned ? ' · ЗАБАНЕН' : '') }),
-      u.month_budget ? el('p', { class: 'muted', text: 'Расход за месяц: ' + u.month_used.toLocaleString('ru-RU') + ' из ' + u.month_budget.toLocaleString('ru-RU') + ' токенов (' + pct + '%)' }) : null,
+      el('p', { class: 'muted', text: 'Себестоимость за месяц: $' + Number(u.month_used_usd || 0).toFixed(3) + ' из $' + u.month_budget_usd + ' (' + pct + '%) · картинок: ' + (u.images_month || 0) }),
       el('div', { class: 'row' }, plan, days, el('span', { class: 'muted', text: 'дней' }),
         el('button', { text: 'Выдать тариф', onclick: async () => { try { await call({ action: 'set_plan', user_id: u.id, plan: plan.value, days: Number(days.value) }); findUser(); } catch (e) { err(e.message); } } }),
         el('button', { class: u.banned ? 'ghost' : 'red', text: u.banned ? 'Разбанить' : 'Забанить', onclick: async () => {

@@ -1,6 +1,6 @@
 // Встроенные инструменты Кореша: поиск в интернете (Tavily), калькулятор, рисование (Gemini).
 // Модель вызывает их строкой <<tool ИМЯ {json}>>, сервер выполняет и возвращает результат как ДАННЫЕ.
-import { type Feature, FEATURE_TOKENS, type Plan, useFeature } from "./plans.ts";
+import { type Feature, type Plan, unitMicro, useFeature } from "./plans.ts";
 import { DOCS_ON, makeDoc } from "./docs.ts";
 import type { Search } from "./knowledge.ts";
 
@@ -67,7 +67,7 @@ export type ToolCtx = {
   admin: any;
   userId: string;
   plan: Plan;
-  charge: (tokens: number) => void; // списание из месячного запаса (только у платных)
+  charge: (micro: number) => void; // списание из бюджета, в µ$
   images: string[]; // пути готовых картинок — сервер сам добавит их в ответ
   docs: { path: string; name: string }[]; // готовые документы (бакет outputs)
   searches: Search[]; // что нашли в интернете — для общей базы знаний
@@ -92,7 +92,7 @@ export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, u
       if (deny) return `поиск недоступен: ${deny}. Скажи пользователю об этом честно.`;
       const found = await search(query);
       if (found.ok) {
-        ctx.charge(FEATURE_TOKENS.search); // токены списываем только за удачный поиск
+        ctx.charge(unitMicro("search")); // списываем только за удачный поиск
         ctx.searches.push({ query, urls: found.urls, text: found.text });
       }
       return found.text;
@@ -107,7 +107,7 @@ export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, u
       const path = await draw(ctx, prompt);
       if (!path) return "не получилось нарисовать (модель отказала или перегружена). Скажи пользователю и предложи переформулировать.";
       ctx.images.push(path);
-      ctx.charge(FEATURE_TOKENS.image);
+      ctx.charge(unitMicro("image"));
       return "картинка готова и будет показана пользователю под твоим ответом. Коротко прокомментируй её, ссылку не пиши.";
     }
     case "make_doc": {
@@ -122,7 +122,6 @@ export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, u
       const got = await makeDoc(ctx, kind, String(a.title ?? "документ"), task);
       if (typeof got === "string") return got;
       ctx.docs.push(got);
-      ctx.charge(FEATURE_TOKENS.doc);
       return `файл «${got.name}» готов и будет показан пользователю под твоим ответом. Коротко скажи, что внутри; ссылку не пиши.`;
     }
   }

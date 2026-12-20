@@ -27,6 +27,7 @@ import 'url_clean.dart';
 import 'visuals.dart';
 import 'sfx.dart';
 import 'support.dart';
+import 'trial_reminder.dart';
 import 'voice_call_screen.dart';
 import 'i18n.dart';
 
@@ -904,10 +905,12 @@ class _ChatScreenState extends State<ChatScreen> {
             Positioned(left: 0, right: 0, bottom: 0, child: AuroraGlow(active: _typing || _speakingKey != null, height: 200)),
           ]),
         ),
-        if (_left != null && _left! <= 5)
+        const TrialReminder(),
+        // Цифр не показываем: только «лимит на сейчас закончился»
+        if (_left == 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
-            child: Text(_left == 0 ? tr('Лимит на сегодня всё') : tr('Осталось сообщений сегодня: {0}', [_left]), style: TextStyle(color: k.muted, fontSize: 12)),
+            child: Text(tr('Лимит на сейчас закончился'), style: TextStyle(color: k.muted, fontSize: 12)),
           ),
         _composer(),
       ]),

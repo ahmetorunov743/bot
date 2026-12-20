@@ -2,7 +2,7 @@
 // Модель собирает файл в песочнице Anthropic, сервер забирает его через Files API,
 // кладёт в приватный бакет outputs/<uid>/… и удаляет копию у Anthropic.
 import Anthropic from "npm:@anthropic-ai/sdk";
-import { modelWeight } from "./plans.ts";
+import { claudeMicro } from "./plans.ts";
 
 const API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
 // Скиллы работают через Claude; по умолчанию Sonnet — хорошее качество документов за разумные деньги
@@ -76,8 +76,7 @@ export async function makeDoc(ctx: DocCtx, kind: string, title: string, task: st
         // deno-lint-ignore no-explicit-any
       } as any);
       const u = res.usage ?? {};
-      ctx.charge(modelWeight(DOC_MODEL) * (Number(u.input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0) +
-        Number(u.cache_creation_input_tokens ?? 0) + 5 * Number(u.output_tokens ?? 0)));
+      ctx.charge(claudeMicro(String(res.model ?? DOC_MODEL), u));
       if (res.container?.id) container = res.container.id;
       ids.push(...fileIds(res.content));
       if (res.stop_reason !== "pause_turn" || Date.now() > deadline) break;

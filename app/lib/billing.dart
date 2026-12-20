@@ -12,7 +12,7 @@ import 'main.dart';
 import 'i18n.dart';
 
 /// id подписок в Play Console (Монетизация → Подписки). Должны совпадать с сервером (функция billing).
-/// Plus — только помесячно, Pro — месяц и год (−20%). Пробный период 3 дня — акция в Play Console.
+/// Plus — только помесячно, Pro — месяц и год (−20%). Пробный период 7 дней — акция в Play Console.
 const kPlayProducts = {'plus': 'kimaro_plus', 'pro': 'kimaro_pro'};
 
 /// Вариант покупки: тариф + период. Цена и пробный период — из Google Play.

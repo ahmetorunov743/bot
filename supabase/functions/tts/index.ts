@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { charge, effectivePlan, MONTH_TOKENS, monthUsed, TTS_TOKENS_PER_CHUNK } from "./plans.ts";
+import { checkBudget, effectivePlan, isPaid, limitError, spend, unitMicro } from "./plans.ts";
 
 // Живая озвучка ответов Кореша: основной голос — Gemini TTS потоком (звук начинается сразу),
 // запасной — ElevenLabs (или наоборот через TTS_ENGINE=eleven). Ключи остаются на сервере, клиент получает только звук (PCM16 моно).
@@ -271,10 +271,12 @@ Deno.serve(withCors(async (req) => {
   const { data: profile } = await admin.from("profiles").select("is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (profile?.banned) return json({ error: "banned" }, 403);
   const plan = await effectivePlan(admin, profile);
-  const paid = plan !== "free";
-  if (paid && (await monthUsed(admin, userId)) + TTS_TOKENS_PER_CHUNK > MONTH_TOKENS[plan]) {
-    return json({ error: "month_limit" }, 429);
-  }
+  const paid = isPaid(plan);
+  const chunk = unitMicro("tts_chunk");
+  const budget = await checkBudget(admin, userId, plan, chunk / 1_000_000).catch(() => null);
+  if (!budget) return json({ error: "usage" }, 503);
+  if (!budget.ok) return json({ error: limitError(budget) }, 429);
+  const charge = (model: string) => spend(admin, userId, plan, { kind: "tts", micro: chunk, model, tin: text.length });
   const { data: bump, error: bumpErr } = await admin.rpc("bump_tts", { p_user: userId }).single();
   if (bumpErr || !bump) {
     console.error("bump_tts", bumpErr?.message);
@@ -289,8 +291,8 @@ Deno.serve(withCors(async (req) => {
   let lastErr = "";
   // Новые клиенты просят поток (stream: true) — получают сырой PCM16 24 кГц, играют сразу.
   // Старые — JSON с base64, как раньше.
-  const done = async (out: { audio: string; rate: number }) => {
-    if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
+  const done = async (out: { audio: string; rate: number; engine?: string }) => {
+    await charge(out.engine ?? "tts");
     return stream ? pcmResponse(unb64(out.audio)) : json(out);
   };
   const useEleven = ELEVEN_KEY && (paid || ELEVEN_FOR_FREE) && Date.now() > elevenDownUntil;
@@ -314,7 +316,7 @@ Deno.serve(withCors(async (req) => {
     try {
       if (stream) {
         const body = await synthStream(model, text, voice);
-        if (paid) await charge(admin, userId, TTS_TOKENS_PER_CHUNK);
+        await charge(model);
         return pcmResponse(body);
       }
       return await done(await synth(model, text, voice));
