@@ -69,7 +69,7 @@ class _AuthScreenState extends State<AuthScreen> {
       await supa.auth.signInWithOAuth(
         p,
         redirectTo: kIsWeb ? _redirect : _appRedirect,
-        authScreenLaunchMode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+        authScreenLaunchMode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.inAppBrowserView, // окно поверх приложения — после входа само закрывается
       );
       // дальше вернёмся по ссылке, Supabase сам поднимет сессию, StartGate всё увидит
     } on AuthException catch (e) {
