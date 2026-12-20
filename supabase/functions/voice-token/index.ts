@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt } from "./persona.ts";
-import { charge, MONTH_TOKENS, monthUsed, type Plan, planOf, VOICE_TOKENS_PER_MIN } from "./plans.ts";
+import { charge, effectivePlan, MONTH_TOKENS, monthUsed, type Plan, VOICE_TOKENS_PER_MIN } from "./plans.ts";
 
 // Голосовой режим Кореша через Gemini Live.
 // action "token": проверяет лимиты и выдаёт одноразовый ephemeral-токен,
@@ -100,7 +100,7 @@ Deno.serve(withCors(async (req) => {
   const { data: profile } = await admin.from("profiles").select("name, mat, style_pacan, style_fun, lang, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован. Вопросы — в техподдержку." }, 403);
-  const plan: Plan = planOf(profile);
+  const plan: Plan = await effectivePlan(admin, profile);
   const paid = plan !== "free";
   let monthTokens = 0;
   if (paid) {
@@ -237,7 +237,7 @@ async function save(userId: string, body: any, convId: string | null) {
 
   // Платным списываем звонок по факту (время считает сервер, максимум 10 минут; 2 минуты уже списаны)
   const { data: profile } = await admin.from("profiles").select("plan, plan_until, is_premium, banned").eq("id", userId).maybeSingle();
-  if (planOf(profile) !== "free") {
+  if ((await effectivePlan(admin, profile)) !== "free") {
     const secs = Math.min(CALL_MINUTES * 60, Math.max(0, (Date.now() - Date.parse(call.created_at)) / 1000));
     await charge(admin, userId, (secs / 60 - PREPAID_MIN) * VOICE_TOKENS_PER_MIN, secs);
   }

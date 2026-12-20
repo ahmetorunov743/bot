@@ -46,10 +46,18 @@
     const box = $('stats'); box.replaceChildren();
     const items = [['Пользователей', s.users], ['Новых за 7 дней', s.users_7d], ['Plus', s.plus], ['Pro', s.pro], ['Новых жалоб', s.reports_new], ['Сообщений сегодня', s.messages_today], ['Поисков сегодня', s.searches_today ?? 0], ['Картинок сегодня', s.images_today ?? 0], ['Забанено', s.banned]];
     for (const [k, v] of items) box.append(el('div', { class: 'card stat' }, el('b', { text: String(v) }), el('span', { text: k })));
-    const SV = { claude: 'Claude', groq: 'Groq', gemini: 'Gemini (звонок, картинки)', elevenlabs: 'ElevenLabs (голос)', tavily: 'Tavily (поиск)' };
+    const SV = { claude: 'Claude', groq: 'Groq', gemini: 'Gemini (звонок, картинки)', elevenlabs: 'ElevenLabs (голос)', tavily: 'Tavily (поиск)', google_play: 'Google Play (оплата в приложении)', stripe: 'Stripe (Бизнес на сайте)', stripe_webhook: 'Stripe — события оплаты' };
     const sv = el('div', { class: 'card', style: 'grid-column:1/-1' }, el('b', { text: 'Ключи на сервере' }));
     for (const [k, on] of Object.entries(s.services || {})) sv.append(el('div', { text: (on ? '✅ ' : '⚪ ') + (SV[k] || k) }));
     box.append(sv);
+    // Режим запуска: всё бесплатно (у всех Plus), оплата спрятана
+    const on = s.launch_mode === true;
+    box.append(el('div', { class: 'card', style: 'grid-column:1/-1' },
+      el('b', { text: 'Режим запуска: ' + (on ? '🟢 включён — у всех Plus, оплата скрыта' : '⚪ выключен — платные тарифы работают') }),
+      el('div', { class: 'row', style: 'margin-top:8px' }, el('button', { text: on ? 'Выключить (включить оплату)' : 'Включить (всё бесплатно)', onclick: async () => {
+        if (!confirm(on ? 'Выключить режим запуска? У бесплатных пропадёт Plus, включатся платные тарифы.' : 'Включить режим запуска? Все получат Plus бесплатно, оплата спрячется.')) return;
+        try { await call({ action: 'set_launch', on: !on }); await loadStats(); } catch (e) { err(e.message); }
+      } }))));
     const cats = $('cats'); cats.replaceChildren();
     const entries = Object.entries(s.reports_30d_by_category || {}).sort((a, b) => b[1] - a[1]);
     if (!entries.length) cats.append(el('span', { class: 'muted', text: 'Жалоб пока нет 👌' }));

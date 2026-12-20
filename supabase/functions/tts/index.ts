@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { charge, MONTH_TOKENS, monthUsed, planOf, TTS_TOKENS_PER_CHUNK } from "./plans.ts";
+import { charge, effectivePlan, MONTH_TOKENS, monthUsed, TTS_TOKENS_PER_CHUNK } from "./plans.ts";
 
 // Живая озвучка ответов Кореша: основной голос — Gemini TTS потоком (звук начинается сразу),
 // запасной — ElevenLabs (или наоборот через TTS_ENGINE=eleven). Ключи остаются на сервере, клиент получает только звук (PCM16 моно).
@@ -270,7 +270,7 @@ Deno.serve(withCors(async (req) => {
   // Лимит озвучки отдельно от сообщений: свой на юзера и общий на весь сервис
   const { data: profile } = await admin.from("profiles").select("is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (profile?.banned) return json({ error: "banned" }, 403);
-  const plan = planOf(profile);
+  const plan = await effectivePlan(admin, profile);
   const paid = plan !== "free";
   if (paid && (await monthUsed(admin, userId)) + TTS_TOKENS_PER_CHUNK > MONTH_TOKENS[plan]) {
     return json({ error: "month_limit" }, 429);

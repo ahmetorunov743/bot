@@ -7,7 +7,7 @@ import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools
 import { askOpenRouter, isOrChoice } from "./openrouter.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
 import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
-import { charge, LIMIT_REPLY, modelWeight, MONTH_TOKENS, monthUsed, type Plan, planOf } from "./plans.ts";
+import { charge, LIMIT_REPLY, effectivePlan, modelWeight, MONTH_TOKENS, monthUsed, type Plan } from "./plans.ts";
 
 // Бесплатным — дешёвая модель, премиуму — умная
 const MODEL_FREE = Deno.env.get("KORESH_MODEL_FREE") ?? "claude-haiku-5-5";
@@ -294,7 +294,7 @@ Deno.serve(withCors(async (req) => {
   }
   if (!profile) return json({ error: "profile", reply: "Бля, не смог тебя найти. Перезапусти приложение." }, 500);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован за нарушение правил. Вопросы — в техподдержку." }, 403);
-  const plan: Plan = planOf(profile);
+  const plan: Plan = await effectivePlan(admin, profile);
   const paid = plan !== "free";
   let monthTokens = 0;
   if (paid) {

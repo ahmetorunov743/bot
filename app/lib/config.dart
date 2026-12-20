@@ -8,3 +8,6 @@ const supabaseAnonKey =
 const appVersion = '0.6.0';
 const appChannel = 'Beta';
 const legalDate = '14.12.2026';
+
+// id приложения в Google Play (для ссылки «Управлять подпиской»)
+const kPackageName = 'com.orvena.kimaro';

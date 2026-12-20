@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { MONTH_TOKENS, monthUsed, planOf } from "./plans.ts";
+import { effectivePlan, launchMode, MONTH_TOKENS, monthUsed } from "./plans.ts";
 
 // Админка Кореша: жалобы, техподдержка, статистика, подписки и бан.
 // Пускает ТОЛЬКО тех, кто есть в таблице public.admins (проверка на сервере при каждом запросе).
@@ -95,10 +95,13 @@ Deno.serve(withCors(async (req) => {
       reports_30d_by_category: byCategory,
       searches_today: feat?.find((f) => f.feature === "search")?.count ?? 0,
       images_today: feat?.find((f) => f.feature === "image")?.count ?? 0,
+      launch_mode: await launchMode(admin),
       // Какие ключи вставлены (только да/нет — сами ключи никогда не отдаём)
       services: {
         claude: has("ANTHROPIC_API_KEY"), groq: has("GROQ_API_KEY"), gemini: has("GEMINI_API_KEY"),
         elevenlabs: has("ELEVENLABS_API_KEY"), tavily: has("TAVILY_API_KEY"),
+        google_play: has("GOOGLE_PLAY_SERVICE_ACCOUNT"), stripe: has("STRIPE_SECRET_KEY"),
+        stripe_webhook: has("STRIPE_WEBHOOK_SECRET"),
       },
     });
   }
@@ -153,10 +156,19 @@ Deno.serve(withCors(async (req) => {
     if (!id) return json({ error: "not_found" }, 404);
     const { data: p } = await admin.from("profiles").select("id, name, plan, plan_until, banned, is_premium, created_at").eq("id", id).maybeSingle();
     if (!p) return json({ error: "not_found" }, 404);
-    const plan = planOf(p);
+    const plan = await effectivePlan(admin, p);
     const used = await monthUsed(admin, id);
     const { count: reports } = await admin.from("reports").select("id", { count: "exact", head: true }).eq("user_id", id);
     return json({ user: { ...p, email: await emailOf(id), effective_plan: plan, month_used: used, month_budget: MONTH_TOKENS[plan], reports: reports ?? 0 } });
+  }
+
+  // Режим запуска: пока включён, у всех минимум Plus и оплата в приложении спрятана
+  if (action === "set_launch") {
+    const on = b.on === true;
+    const { error } = await admin.from("app_config")
+      .upsert({ key: "launch_mode", value: on, updated_at: new Date().toISOString() });
+    console.log("admin: set_launch", me, on);
+    return error ? json({ error: "db" }, 500) : json({ ok: true, launch_mode: on });
   }
 
   if (action === "set_plan") {
@@ -165,7 +177,7 @@ Deno.serve(withCors(async (req) => {
     const days = Number(b.days);
     if (!id || !plan || (plan !== "free" && (!Number.isInteger(days) || days < 1 || days > 400))) return json({ error: "bad" }, 400);
     const until = plan === "free" ? null : new Date(Date.now() + days * 86400_000).toISOString();
-    const { error } = await admin.from("profiles").update({ plan, plan_until: until }).eq("id", id);
+    const { error } = await admin.from("profiles").update({ plan, plan_until: until, plan_source: "manual" }).eq("id", id);
     console.log("admin: set_plan", me, id, plan, days);
     return error ? json({ error: "db" }, 500) : json({ ok: true, plan_until: until });
   }

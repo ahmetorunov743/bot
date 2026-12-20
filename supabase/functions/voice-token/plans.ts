@@ -19,15 +19,35 @@ export const VOICE_TOKENS_PER_MIN = num("VOICE_TOKENS_PER_MIN", 10_000);
 // Один кусок озвучки (~600 символов)
 export const TTS_TOKENS_PER_CHUNK = num("TTS_TOKENS_PER_CHUNK", 3_000);
 
-// Подписка действует, пока не вышел срок (plan_until пустой = бессрочно, ставится вручную)
+// Подписка действует, пока не вышел срок (plan_until пустой = бессрочно, ставится вручную).
+// Бизнес (директор/исполнитель) пока работает по лимитам Pro — свои бюджеты появятся на этапе 2.
+// launch = «режим запуска»: у всех минимум Plus.
 // deno-lint-ignore no-explicit-any
-export function planOf(p: any): Plan {
+export function planOf(p: any, launch = false): Plan {
   if (!p || p.banned) return "free";
   const until = p.plan_until ? Date.parse(p.plan_until) : NaN;
   const active = !p.plan_until || (Number.isFinite(until) && until > Date.now());
   if (active && (p.plan === "plus" || p.plan === "pro")) return p.plan;
+  if (active && (p.plan === "business_director" || p.plan === "business_member")) return "pro";
   if (p.is_premium) return "pro"; // старый ручной премиум
-  return "free";
+  return launch ? "plus" : "free";
+}
+
+// Флаг «режим запуска» из app_config (кэш на минуту, чтобы не дёргать базу на каждое сообщение)
+let launchCache: { value: boolean; until: number } | null = null;
+// deno-lint-ignore no-explicit-any
+export async function launchMode(admin: any): Promise<boolean> {
+  if (launchCache && launchCache.until > Date.now()) return launchCache.value;
+  const { data } = await admin.from("app_config").select("value").eq("key", "launch_mode").maybeSingle();
+  const value = data?.value === true;
+  launchCache = { value, until: Date.now() + 60_000 };
+  return value;
+}
+
+/** Тариф с учётом режима запуска */
+// deno-lint-ignore no-explicit-any
+export async function effectivePlan(admin: any, p: any): Promise<Plan> {
+  return planOf(p, await launchMode(admin));
 }
 
 // Умные модели дороже: их токены считаем с множителем
