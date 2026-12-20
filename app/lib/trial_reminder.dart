@@ -87,7 +87,12 @@ class _TrialReminderState extends State<TrialReminder> {
             onPressed: () => Billing.instance.manage(productId: s.playProduct),
             child: Text(tr('Отменить')),
           ),
-          FilledButton(onPressed: _keep, child: Text(tr('Оставить'))),
+          const SizedBox(width: 8),
+          FilledButton(
+            onPressed: _keep,
+            style: FilledButton.styleFrom(backgroundColor: kAccent, foregroundColor: Colors.black, minimumSize: const Size(0, 40)),
+            child: Text(tr('Оставить')),
+          ),
         ]),
       ]),
     );
