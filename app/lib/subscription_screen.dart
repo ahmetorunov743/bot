@@ -20,21 +20,22 @@ class _PlanInfo {
 
 List<_PlanInfo> get _plans => [
   _PlanInfo('free', 'Free', tr('Бесплатно'), 0, [
-    tr('30 сообщений в день'),
-    tr('Звонки и озвучка — в пределах дневного лимита'),
+    tr('Сообщения каждый день — лимит обновляется ежедневно'),
+    tr('Kimaro помнит, что ты о себе рассказываешь'),
+    tr('Звонки и озвучка — понемногу'),
     tr('Простые файлы: PDF, HTML, CSS, PHP'),
   ]),
   _PlanInfo('plus', 'Plus', tr('\$7.5 / месяц'), 1000000, [
-    tr('1 000 000 токенов в месяц, без дневных лимитов'),
+    tr('В несколько раз больше сообщений, чем на Free'),
     tr('Думает дольше и отвечает подробнее и увереннее'),
-    tr('Файлы, PDF, небольшие сайты — для себя и по кайфу'),
-    tr('Звонки и живая озвучка'),
+    tr('Хранилище для твоих файлов — открываешь в один клик'),
+    tr('Больше картинок, звонки и живая озвучка'),
   ], trial: true),
   _PlanInfo('pro', 'Pro', tr('\$20 / месяц'), 6000000, [
-    tr('6 000 000 токенов в месяц — работает без остановок'),
-    tr('Самая умная модель'),
-    tr('Длинные звонки, файлы, сайты, код'),
-    tr('Запас общий: много звонишь — меньше остаётся на файлы, и наоборот'),
+    tr('Больше всего сообщений — для работы каждый день'),
+    tr('Премиум-модели на выбор, включая самую умную'),
+    tr('В разы больше картинок и места для файлов'),
+    tr('Длинные звонки, сайты, код и плагины'),
   ], yearly: true, trial: true),
 ];
 
@@ -61,7 +62,6 @@ class SubscriptionScreen extends StatefulWidget {
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
   BillingState _st = const BillingState();
   int _used = 0;
-  int _voiceSec = 0;
   bool _loading = true;
   String _period = 'month'; // месяц или год (для Pro и Бизнеса)
 
@@ -109,22 +109,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       setState(() {
         _st = st;
         _used = (u?['tokens'] as num?)?.toInt() ?? 0;
-        _voiceSec = (u?['voice_seconds'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  String _fmt(int n) {
-    final s = n.toString();
-    final b = StringBuffer();
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) b.write(' ');
-      b.write(s[i]);
-    }
-    return b.toString();
   }
 
   String _periodFor(_PlanInfo p) => p.yearly ? _period : 'month';
@@ -196,7 +185,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 if (showBusiness) _businessCard(k),
                 const SizedBox(height: 8),
                 Text(
-                  tr('Токены — общий запас на всё: переписку, файлы, звонки и озвучку. Минута звонка расходует примерно 10 000 токенов, обычное сообщение — от 1 000 до 10 000. Подробно — в «Условиях использования».{0}', [
+                  tr('Запас общий на всё: переписку, файлы, картинки, звонки и озвучку. Звонки и умные модели расходуют его быстрее. Подробно — в «Условиях использования».{0}', [
                     Billing.supported
                         ? '\n\n${tr('Оплата через Google Play. Подписка продлевается сама, отменить можно в любой момент: Google Play → Платежи и подписки → Подписки. Пробный период — 3 дня, отменишь до конца — ничего не спишется.')}'
                         : ''
@@ -247,9 +236,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 value: (_used / current.tokens).clamp(0.0, 1.0), minHeight: 10, color: kAccent, backgroundColor: Theme.of(context).scaffoldBackgroundColor),
           ),
           const SizedBox(height: 8),
-          Text(tr('Потрачено {0} из {1} токенов', [_fmt(_used), _fmt(current.tokens)]), style: TextStyle(color: k.muted)),
-          Text(tr('Звонки в этом месяце: {0} мин', [(_voiceSec / 60).round()]), style: TextStyle(color: k.muted)),
-          Text(tr('Запас обновляется 1-го числа'), style: TextStyle(color: k.muted, fontSize: 12)),
+          // Без цифр: только «в норме / скоро закончится / закончился»
+          Text(
+            _used >= current.tokens
+                ? tr('Запас на этот месяц закончился — обновится 1-го числа')
+                : _used >= current.tokens * 0.8
+                    ? tr('Запас скоро закончится — обновится 1-го числа')
+                    : tr('Запас в норме. Обновляется 1-го числа'),
+            style: TextStyle(color: k.muted),
+          ),
         ],
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 4, children: [
