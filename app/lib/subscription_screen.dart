@@ -63,6 +63,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   BillingState _st = const BillingState();
   String _level = 'ok'; // ok | low | out_window | out_month — без цифр
   DateTime? _resets;
+  int? _winPct; // сколько осталось в текущей порции, %
+  int? _monthPct; // сколько осталось на месяц, %
+  DateTime? _monthResets;
   bool _loading = true;
   String _period = 'month'; // месяц или год (для Pro и Бизнеса)
 
@@ -109,6 +112,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         _st = st;
         _level = (a['level'] as String?) ?? 'ok';
         _resets = DateTime.tryParse(a['window_ends'] as String? ?? '')?.toLocal();
+        _winPct = (a['window_left_pct'] as num?)?.toInt();
+        _monthPct = (a['month_left_pct'] as num?)?.toInt();
+        _monthResets = DateTime.tryParse(a['month_resets'] as String? ?? '')?.toLocal();
         _loading = false;
       });
     } catch (_) {
@@ -209,6 +215,46 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         ]),
       );
 
+  String _hm(DateTime d) => '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  // Окошко «сколько ещё можно» — только проценты и время сброса, без токенов и долларов
+  Widget _usageBox(KColors k) {
+    Widget bar(String title, int pct, String note) => Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+              Text(tr('Осталось {0}%', [pct]), style: TextStyle(fontWeight: FontWeight.w700, color: pct <= 20 ? kAccent : null)),
+            ]),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: pct / 100,
+                minHeight: 8,
+                backgroundColor: k.muted.withValues(alpha: 0.2),
+                color: pct <= 20 ? kAccent : Colors.green,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(note, style: TextStyle(color: k.muted, fontSize: 12)),
+          ]),
+        );
+    final w = _winPct!, m = _monthPct!;
+    final winNote = _resets != null
+        ? tr('Обновится в {0}', [_hm(_resets!)])
+        : tr('Полный запас — отсчёт начнётся с первого сообщения');
+    final monthNote = _monthResets != null ? tr('Обновится {0}', [_date(_monthResets!)]) : tr('Обновится 1-го числа');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+      decoration: BoxDecoration(color: k.muted.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        bar(tr('Сейчас'), w, winNote),
+        bar(tr('На месяц'), m, monthNote),
+      ]),
+    );
+  }
+
   Widget _currentCard(KColors k, _PlanInfo current) {
     final eff = _st.effective;
     final isPlay = _st.source == 'play' && _st.plan != 'free';
@@ -254,6 +300,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             ),
           ),
         ]),
+        if (_winPct != null && _monthPct != null) ...[
+          const SizedBox(height: 12),
+          _usageBox(k),
+        ],
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 4, children: [
           if (Billing.supported && isPlay)
