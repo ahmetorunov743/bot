@@ -5,6 +5,7 @@ import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
 import { bizPrompt, guard, loadBiz } from "./business.ts";
+import { CODE_REPLY_TOKENS, codePrompt, parseWorkspace, type Workspace } from "./code.ts";
 import { askOpenRouter, OR_KEY } from "./openrouter.ts";
 import { claudeFallback, pickModel } from "./models.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
@@ -277,18 +278,25 @@ Deno.serve(withCors(async (req) => {
   // Анонимные сессии из старых версий больше не обслуживаем — нужен аккаунт
   if (auth.user.is_anonymous) return json({ error: "need_account", reply: "Брат, обнови приложение и зайди в аккаунт 🙏" }, 401);
   const userId = auth.user.id;
-  if (Number(req.headers.get("content-length") ?? 0) > 32_000) return json({ error: "too_big" }, 413);
+  const bodyLen = Number(req.headers.get("content-length") ?? 0);
+  if (bodyLen > 400_000) return json({ error: "too_big" }, 413);
 
   let text = "";
   let convId: string | null = null;
   let atts: ReturnType<typeof parseAttachments> = [];
+  let codeMode = false;
+  let workspace: Workspace | null = null;
   try {
     const body = await req.json();
     // Служебные строки вложений вручную вписать нельзя — их ставит только сервер
     text = stripMarkers(String(body.message ?? "")).trim();
     if (typeof body.conversation_id === "string" && UUID_RE.test(body.conversation_id)) convId = body.conversation_id;
     atts = parseAttachments(body.attachments, userId);
+    codeMode = body.mode === "code";
+    if (codeMode) workspace = parseWorkspace(body.workspace);
   } catch { /* пусто */ }
+  // Большое тело разрешено только Kimaro Коду (файлы проекта)
+  if (!codeMode && bodyLen > 32_000) return json({ error: "too_big" }, 413);
   if (!text && !atts.length) return json({ error: "empty" }, 400);
   if (text.length > MAX_INPUT_CHARS) {
     return json({ error: "too_long", reply: `Брат, это простыня 😅 Давай покороче, до ${MAX_INPUT_CHARS} символов.` }, 413);
@@ -304,6 +312,10 @@ Deno.serve(withCors(async (req) => {
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован за нарушение правил. Вопросы — в техподдержку." }, 403);
   const plan: Plan = await effectivePlan(admin, profile);
   const paid = isPaid(plan);
+  // Kimaro Код — с Pro и в Бизнесе. Проверка на сервере, не только в приложении.
+  if (codeMode && tierOf(plan) !== "pro") {
+    return json({ error: "code_locked", reply: "Kimaro Код доступен в Pro." }, 403);
+  }
   // Бюджет тарифа: месяц + текущая порция. Цифры юзеру не показываем.
   try {
     const b = await checkBudget(admin, userId, plan);
@@ -337,7 +349,7 @@ Deno.serve(withCors(async (req) => {
   let conv: { id: string; title: string } | null = null;
   if (convId) {
     const { data } = await admin.from("conversations").select("id, title")
-      .eq("id", convId).eq("user_id", userId).maybeSingle();
+      .eq("id", convId).eq("user_id", userId).eq("kind", codeMode ? "code" : "chat").maybeSingle();
     conv = data;
   }
   const { data: rows } = conv
@@ -372,12 +384,12 @@ Deno.serve(withCors(async (req) => {
     const smart = pick.key !== "nemo";
     meter.effort = pick.key === "opus" ? "medium" : "low";
     meter.fast = !smart;
-    const maxReply = paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
+    const maxReply = codeMode ? CODE_REPLY_TOKENS : paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     const ghToken = await getUserToken(admin, userId).catch(() => null);
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + known;
+      (ghToken ? GH_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -449,7 +461,7 @@ Deno.serve(withCors(async (req) => {
   // Вложения — служебными строками, приложение покажет превью
   const savedText = [text, ...atts.map(marker)].filter(Boolean).join("\n\n");
   if (!conv) {
-    const { data, error } = await admin.from("conversations").insert({ user_id: userId }).select("id, title").single();
+    const { data, error } = await admin.from("conversations").insert({ user_id: userId, kind: codeMode ? "code" : "chat" }).select("id, title").single();
     if (error || !data) {
       console.error("conversation create error", error?.message);
       return json({ error: "conversation", reply: "Бля, не смог завести чат. Повтори." }, 500);

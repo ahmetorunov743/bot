@@ -19,6 +19,7 @@ import 'config.dart';
 import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
+import 'code_screen.dart';
 import 'plugins_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
@@ -179,7 +180,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _loadConvs() async {
     try {
-      final rows = await supa.from('conversations').select('id, title, updated_at').order('updated_at', ascending: false).limit(200);
+      final rows = await supa.from('conversations').select('id, title, updated_at').eq('kind', 'chat').order('updated_at', ascending: false).limit(200);
       _convs
         ..clear()
         ..addAll(rows.map((r) => Conv(
@@ -707,6 +708,10 @@ class _ChatScreenState extends State<ChatScreen> {
           item(Icons.extension_outlined, tr('Плагины'), () {
             _scaffold.currentState?.closeDrawer();
             Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
+          }),
+          item(Icons.terminal, 'Kimaro Код', () {
+            _scaffold.currentState?.closeDrawer();
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CodeScreen()));
           }),
           item(Icons.folder_outlined, tr('Проекты'), () => _soon(tr('Проекты')), badge: tr('скоро')),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
