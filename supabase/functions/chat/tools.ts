@@ -46,18 +46,19 @@ export function toolsPrompt(): string {
   return lines.join("\n");
 }
 
-const TOOL_RE = /<<tool\s+([a-z_]+)\s*(\{[\s\S]*?\})?\s*>>/;
+// «tool» в начале модель иногда пропускает (<<company_files {...}>>) — принимаем оба вида
+const TOOL_RE = /<<(?:tool\s+([a-z_]+)|(company_files|calc|web_search|draw|make_doc))\s*(\{[\s\S]*?\})?\s*>>/;
 
 // Жадный вариант — если в аргументах есть «}» (длинное задание для документа)
-const TOOL_RE_WIDE = /<<tool\s+([a-z_]+)\s*(\{[\s\S]*\})\s*>>/;
+const TOOL_RE_WIDE = /<<(?:tool\s+([a-z_]+)|(company_files|calc|web_search|draw|make_doc))\s*(\{[\s\S]*\})\s*>>/;
 
 export function parseBuiltinCall(text: string): { name: string; args: Record<string, unknown> } | null {
   for (const re of [TOOL_RE, TOOL_RE_WIDE]) {
     const m = text.match(re);
     if (!m) continue;
     try {
-      const args = m[2] ? JSON.parse(m[2]) : {};
-      if (typeof args === "object" && args && !Array.isArray(args)) return { name: m[1], args };
+      const args = m[3] ? JSON.parse(m[3]) : {};
+      if (typeof args === "object" && args && !Array.isArray(args)) return { name: m[1] ?? m[2], args };
     } catch { /* пробуем жадный вариант */ }
   }
   return null;

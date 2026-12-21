@@ -505,7 +505,7 @@ Deno.serve(withCors(async (req) => {
     }
     // Если модель так и не ответила текстом — не показываем служебную строку
     if (reply && (parseToolCall(reply) || parseEmailCall(reply) || parseDriveCall(reply) || parsePlugCall(reply) || parseBuiltinCall(reply))) {
-      reply = reply.replace(/<<(tool|github|email|drive|figma|spotify|flutter|car)[\s\S]*?>>/g, "").trim() ||
+      reply = reply.replace(/<<(tool|github|email|drive|figma|spotify|flutter|car|company_files|calc|web_search|draw|make_doc)[\s\S]*?>>/g, "").trim() ||
         canned("lost", profile.lang);
     }
   } catch (e) {
