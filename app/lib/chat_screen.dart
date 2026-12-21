@@ -20,6 +20,7 @@ import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
 import 'code_screen.dart';
+import 'obd.dart';
 import 'plugin_actions.dart';
 import 'plugins_screen.dart';
 import 'settings_screen.dart';
@@ -104,13 +105,26 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _input.addListener(() => setState(() {}));
+    chatDraft.addListener(_takeDraft);
     _initTts();
     _init();
     Sfx.warmUp();
   }
 
+  /// Текст из сканера OBD2: новый чат и черновик в поле ввода (отправляет сам пользователь)
+  Future<void> _takeDraft() async {
+    final t = chatDraft.value;
+    if (t == null || !mounted) return;
+    chatDraft.value = null;
+    await _open(null);
+    if (!mounted) return;
+    _input.text = t;
+    _input.selection = TextSelection.collapsed(offset: t.length);
+  }
+
   @override
   void dispose() {
+    chatDraft.removeListener(_takeDraft);
     _speakRun++;
     _player.dispose();
     _tts.stop();

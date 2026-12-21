@@ -5,7 +5,7 @@ import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { stage as stageGh } from "./ghwrite.ts";
 import { getToken as getPlugToken } from "./oauthkit.ts";
-import { FIGMA_PROMPT, figmaTool, FLUTTER_PROMPT, flutterTool, parsePlugCall, SPOTIFY_PROMPT, SPOTIFY_WRITE, spotifyTool, stageSpotify } from "./plugapis.ts";
+import { CAR_PROMPT, carTool, FIGMA_PROMPT, figmaTool, FLUTTER_PROMPT, flutterTool, parsePlugCall, SPOTIFY_PROMPT, SPOTIFY_WRITE, spotifyTool, stageSpotify } from "./plugapis.ts";
 import { DRIVE_TOOLS_PROMPT, getDriveToken, parseDriveCall, runDriveRead, stageCreate } from "./gdrive.ts";
 import { EMAIL_TOOLS_PROMPT, loadAccount as loadMail, parseEmailCall, runEmailRead, stageSend } from "./mail.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
@@ -398,13 +398,15 @@ Deno.serve(withCors(async (req) => {
     const drive = tierOf(plan) === "pro" ? await getDriveToken(admin, userId).catch(() => null) : null;
     const figma = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "figma").catch(() => null) : null;
     const spotify = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "spotify").catch(() => null) : null;
-    const flutter = tierOf(plan) === "pro"
-      ? Boolean((await admin.from("user_plugins").select("enabled").eq("user_id", userId).eq("plugin", "flutter").maybeSingle()).data?.enabled)
-      : false;
+    // Плагины без входа (просто включить): Flutter и диагностика машин
+    const onPlugs = tierOf(plan) === "pro"
+      ? new Set(((await admin.from("user_plugins").select("plugin").eq("user_id", userId).eq("enabled", true).in("plugin", ["flutter", "car"])).data ?? []).map((r: { plugin: string }) => r.plugin))
+      : new Set<string>();
+    const flutter = onPlugs.has("flutter"), car = onPlugs.has("car");
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
+      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (car ? CAR_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -437,7 +439,7 @@ Deno.serve(withCors(async (req) => {
       const em = !gh && mail ? parseEmailCall(reply) : null;
       const dr = !gh && !em && drive ? parseDriveCall(reply) : null;
       const pc0 = !gh && !em && !dr ? parsePlugCall(reply) : null;
-      const pc = pc0 && ((pc0.plugin === "figma" && figma) || (pc0.plugin === "spotify" && spotify) || (pc0.plugin === "flutter" && flutter)) ? pc0 : null;
+      const pc = pc0 && ((pc0.plugin === "figma" && figma) || (pc0.plugin === "spotify" && spotify) || (pc0.plugin === "flutter" && flutter) || (pc0.plugin === "car" && car)) ? pc0 : null;
       const bi = gh || em || dr || pc ? null : parseBuiltinCall(reply);
       if (!gh && !em && !dr && !pc && !bi) break;
       let result: string;
@@ -454,6 +456,7 @@ Deno.serve(withCors(async (req) => {
         } else if (pc) {
           result = pc.plugin === "figma" ? await figmaTool(figma!, pc.name, pc.args)
             : pc.plugin === "spotify" ? await spotifyTool(spotify!, pc.name, pc.args)
+            : pc.plugin === "car" ? await carTool(pc.name, pc.args)
             : await flutterTool(pc.name, pc.args);
         } else if (dr && dr.name === "create") {
           // Новый файл на Диске: только готовим, создастся после «да»
@@ -502,7 +505,7 @@ Deno.serve(withCors(async (req) => {
     }
     // Если модель так и не ответила текстом — не показываем служебную строку
     if (reply && (parseToolCall(reply) || parseEmailCall(reply) || parseDriveCall(reply) || parsePlugCall(reply) || parseBuiltinCall(reply))) {
-      reply = reply.replace(/<<(tool|github|email|drive|figma|spotify|flutter)[\s\S]*?>>/g, "").trim() ||
+      reply = reply.replace(/<<(tool|github|email|drive|figma|spotify|flutter|car)[\s\S]*?>>/g, "").trim() ||
         canned("lost", profile.lang);
     }
   } catch (e) {

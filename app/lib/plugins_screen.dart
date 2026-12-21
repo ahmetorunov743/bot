@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'billing.dart';
+import 'car_screen.dart';
 import 'drive_plugin.dart';
 import 'oauth_plugins.dart';
 import 'email_plugin.dart';
@@ -145,13 +146,6 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
           IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
       ]);
 
-  Widget _soon(KColors k, IconData icon, Color color, String title, String info) => ListTile(
-        leading: _icon(icon, color),
-        title: Row(children: [Flexible(child: Text(title)), InfoButton(title, info, size: 18)]),
-        subtitle: Text(tr('Скоро — в следующем обновлении'), style: TextStyle(color: k.muted)),
-        trailing: _pro ? null : Icon(Icons.lock_outline, color: k.muted),
-      );
-
   @override
   Widget build(BuildContext context) {
     final k = KColors.of(context);
@@ -184,8 +178,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                     _github(k),
                     FlutterPluginTile(pro: _pro),
                     EmailPluginTile(pro: _pro),
-                    _soon(k, Icons.directions_car_filled, const Color(0xFF34C759), tr('Диагностика машин'),
-                        tr('Разбор кодов ошибок и симптомов машины или мотоцикла. На Android можно подключить Bluetooth-адаптер OBD2 (ELM327): прочитать и сбросить ошибки, смотреть датчики.')),
+                    CarPluginTile(pro: _pro),
                   ],
                 ),
                 IosSection(header: tr('Работа'), children: [
