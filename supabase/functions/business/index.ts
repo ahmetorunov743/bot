@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { type Member, presence, type Role, workAction } from "./work.ts";
 
 // Бизнес (этап 4): компания, отделы, роли, приглашения, живая панель.
 // Таблицы закрыты от приложения (RLS без политик), всё идёт через эту функцию — она сама проверяет роль.
@@ -33,7 +34,6 @@ function withCors(handler: (req: Request) => Promise<Response>) {
   };
 }
 
-type Role = "owner" | "ceo" | "director" | "member";
 const ROLES: Role[] = ["owner", "ceo", "director", "member"];
 const LEADS = new Set<Role>(["owner", "ceo"]); // видят всю компанию
 const KINDS = ["exec", "sales", "warehouse", "accounting", "hr", "other"];
@@ -49,11 +49,8 @@ const email = (v: unknown) => {
   return EMAIL_RE.test(e) ? e : null;
 };
 
-type Member = {
-  id: string; company_id: string; user_id: string | null; email: string; role: Role;
-  department_id: string | null; title: string | null; status: "invited" | "active"; joined_at: string | null;
-};
-type Company = { id: string; name: string; payer_id: string; owner_id: string | null; data_source: string; created_at: string };
+// deno-lint-ignore no-explicit-any
+type Company = { id: string; name: string; payer_id: string; owner_id: string | null; data_source: string; created_at: string; rules: any };
 
 // deno-lint-ignore no-explicit-any
 async function must<T>(q: PromiseLike<{ data: T; error: any }>): Promise<T> {
@@ -109,7 +106,7 @@ Deno.serve(withCors(async (req) => {
       .select("id, company_id, user_id, email, role, department_id, title, status, joined_at")
       .eq("user_id", uid).eq("status", "active").maybeSingle()) as Member | null;
     const company = me
-      ? await must(admin.from("companies").select("id, name, payer_id, owner_id, data_source, created_at").eq("id", me.company_id).single()) as Company
+      ? await must(admin.from("companies").select("id, name, payer_id, owner_id, data_source, created_at, rules").eq("id", me.company_id).single()) as Company
       : null;
     const isOwner = me?.role === "owner";
 
@@ -317,11 +314,16 @@ Deno.serve(withCors(async (req) => {
         const depts = await must(admin.from("departments").select("id, name, kind").eq("company_id", company.id).order("created_at")) as
           { id: string; name: string; kind: string }[];
         const nm = await names(ms.map((m) => m.user_id).filter(Boolean) as string[]);
+        const lead = LEADS.has(me.role);
+        // Кого показываем в панели — по роли; по ним же считаем, кто на смене
+        const seen = lead ? ms : me.role === "director"
+          ? ms.filter((m) => m.department_id === me.department_id && (m.role === "member" || m.id === me.id))
+          : [me];
+        const pr = await presence(admin, company, seen.filter((m) => m.status === "active").map((m) => m.id));
         const person = (m: Member) => ({
           id: m.id, name: (m.user_id && nm[m.user_id]) || "", email: m.email, role: m.role, title: m.title,
-          status: m.status, department_id: m.department_id,
+          status: m.status, department_id: m.department_id, ...(pr[m.id] ?? {}),
         });
-        const lead = LEADS.has(me.role);
         // Директор видит только свой отдел, главный/генеральный — любой отдел
         let deptId: string | null = null;
         if (lead) deptId = uuid(b.department_id);
@@ -345,6 +347,8 @@ Deno.serve(withCors(async (req) => {
               director: ms.filter((m) => m.role === "director" && m.department_id === d.id).map(person)[0] ?? null,
               people: ms.filter((m) => m.role === "member" && m.department_id === d.id).length,
               active: ms.filter((m) => m.role === "member" && m.department_id === d.id && m.status === "active").length,
+              on_shift: ms.filter((m) => m.role === "member" && m.department_id === d.id && pr[m.id]?.on_shift).length,
+              missing: ms.filter((m) => m.role === "member" && m.department_id === d.id && m.status === "active" && pr[m.id] && !pr[m.id].checked_today).length,
             })),
             // Список всех людей нужен главному для управления ролями
             all: isOwner ? ms.map(person) : undefined,
@@ -358,6 +362,10 @@ Deno.serve(withCors(async (req) => {
           director: ms.filter((m) => m.role === "director" && m.department_id === me.department_id).map(person)[0] ?? null,
         });
       }
+    }
+    if (me && company) {
+      const r = await workAction({ admin, uid, me, company, b, members: () => membersOf(company.id) });
+      if (r) return r;
     }
     return fail("action");
   } catch (e) {

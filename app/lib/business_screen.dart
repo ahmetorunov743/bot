@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'i18n.dart';
+import 'business_work.dart';
 import 'info_button.dart';
 import 'main.dart';
 import 'subscription_screen.dart';
@@ -283,8 +284,25 @@ class _BusinessScreenState extends State<BusinessScreen> {
           }),
         ),
       ]),
+      ShiftCard(onChanged: () => _panelKey.currentState?.refresh()),
+      IosSection(header: tr('Работа'), children: [
+        IosTile(
+          icon: Icons.checklist,
+          color: const Color(0xFF34C759),
+          title: tr('Мои задачи'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TasksPage())),
+        ),
+        IosTile(
+          icon: Icons.place,
+          color: const Color(0xFFFF3B30),
+          title: tr('Объекты'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => ProjectsPage(canEdit: role != 'member', lead: role == 'owner' || role == 'ceo', departments: depts),
+          )),
+        ),
+      ]),
       if (role == 'owner') ..._ownerTools(depts),
-      BusinessPanel(key: _panelKey, onChanged: _load, owner: role == 'owner', departments: depts),
+      BusinessPanel(key: _panelKey, onChanged: _load, owner: role == 'owner', departments: depts, viewerRole: role),
     ];
   }
 
@@ -479,11 +497,12 @@ class _BusinessScreenState extends State<BusinessScreen> {
 
 /// Живая панель: обновляется сама каждые 15 секунд.
 class BusinessPanel extends StatefulWidget {
-  const BusinessPanel({super.key, this.departmentId, this.onChanged, this.owner = false, this.departments = const []});
+  const BusinessPanel({super.key, this.departmentId, this.onChanged, this.owner = false, this.departments = const [], this.viewerRole = 'member'});
   final String? departmentId;
   final VoidCallback? onChanged;
   final bool owner;
   final List<Map<String, dynamic>> departments;
+  final String viewerRole;
   @override
   State<BusinessPanel> createState() => _BusinessPanelState();
 }
@@ -520,21 +539,52 @@ class _BusinessPanelState extends State<BusinessPanel> {
   Widget _person(Map p, {bool lead = false}) {
     final name = (p['name'] as String?)?.isNotEmpty == true ? p['name'] as String : p['email'] as String;
     final invited = p['status'] == 'invited';
+    final onShift = p['on_shift'] == true;
+    final missing = !invited && p.containsKey('checked_today') && p['checked_today'] != true && p['role'] == 'member';
+    final open = (p['tasks_open'] as int?) ?? 0, done = (p['tasks_done'] as int?) ?? 0;
     final sub = [
       if (lead) roleName(p['role'] as String),
       if ((p['title'] as String?)?.isNotEmpty == true) p['title'] as String,
       if (invited) tr('ждёт принятия приглашения'),
+      if (onShift) tr('на смене с {0}', [fmtTime(p['since'] as String?)]) + (p['project'] != null ? ' · ${p['project']}' : ''),
+      if (!onShift && (p['minutes_today'] as int? ?? 0) > 0) tr('сегодня {0}', [fmtMinutes(p['minutes_today'] as int)]),
+      if (missing) tr('сегодня не отметился'),
+      if (open + done > 0) tr('задачи: {0} из {1}', ['$done', '${open + done}']),
     ].join(' · ');
+    final self = p['id'] == _screen?._me?['member_id'];
+    final canOpen = !invited && !self && widget.viewerRole != 'member';
     return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: invited ? Colors.grey.withValues(alpha: .25) : kAccent.withValues(alpha: .18),
-        foregroundColor: invited ? Colors.grey : kAccent,
-        child: Text(name.characters.first.toUpperCase()),
-      ),
+      leading: Stack(clipBehavior: Clip.none, children: [
+        CircleAvatar(
+          backgroundColor: invited ? Colors.grey.withValues(alpha: .25) : kAccent.withValues(alpha: .18),
+          foregroundColor: invited ? Colors.grey : kAccent,
+          child: Text(name.characters.first.toUpperCase()),
+        ),
+        if (!invited)
+          PositionedDirectional(
+            end: -1,
+            bottom: -1,
+            child: Container(
+              width: 13,
+              height: 13,
+              decoration: BoxDecoration(
+                color: onShift ? Colors.green.shade400 : missing ? Colors.redAccent : Colors.grey,
+                shape: BoxShape.circle,
+                border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
+              ),
+            ),
+          ),
+      ]),
       title: Text(name),
-      subtitle: sub.isEmpty ? null : Text(sub),
-      trailing: widget.owner && p['role'] != 'owner' ? const Icon(Icons.edit_outlined, size: 18) : null,
-      onTap: widget.owner && p['role'] != 'owner' ? () => _screen?.editPerson(Map<String, dynamic>.from(p)) : null,
+      subtitle: sub.isEmpty ? null : Text(sub, style: missing ? const TextStyle(color: Colors.redAccent) : null),
+      trailing: widget.owner && p['role'] != 'owner'
+          ? IconButton(icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _screen?.editPerson(Map<String, dynamic>.from(p)))
+          : canOpen ? const Icon(Icons.chevron_right) : null,
+      onTap: canOpen
+          ? () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => TasksPage(memberId: p['id'] as String, name: name, canAssign: true, onShift: onShift),
+              ))
+          : null,
     );
   }
 
@@ -554,7 +604,7 @@ class _BusinessPanelState extends State<BusinessPanel> {
     if (d == null) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
     if (d['error'] != null) return Padding(padding: const EdgeInsets.all(24), child: Text(bizError(d['error'] as String)));
     final info = InfoButton(tr('Живая панель'),
-        tr('Панель обновляется сама. Здесь видно, кто в команде и кто ещё не принял приглашение. Скоро тут появятся отметки прихода и ухода, задачи и заявки.'));
+        tr('Панель обновляется сама. Зелёная точка — человек на смене, красная — сегодня ещё не отметился. Нажми на человека, чтобы посмотреть его задачи и поставить новую.'));
     switch (d['view']) {
       case 'company':
         final leads = (d['leads'] as List).cast<Map>();
@@ -576,6 +626,8 @@ class _BusinessPanelState extends State<BusinessPanel> {
                     else
                       tr('Директор не назначен'),
                     tr('Людей: {0}', ['${dep['people']}']),
+                    if ((dep['on_shift'] as int? ?? 0) > 0) tr('на смене: {0}', ['${dep['on_shift']}']),
+                    if ((dep['missing'] as int? ?? 0) > 0) tr('не отметились: {0}', ['${dep['missing']}']),
                   ].join(' · ')),
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (widget.owner)
@@ -627,7 +679,7 @@ class _DepartmentPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(dept['name'] as String)),
-        body: ListView(children: [BusinessPanel(departmentId: dept['id'] as String)]),
+        body: ListView(children: [BusinessPanel(departmentId: dept['id'] as String, viewerRole: 'ceo')]),
       );
 }
 
