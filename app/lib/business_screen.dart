@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'i18n.dart';
+import 'business_money.dart';
 import 'business_work.dart';
 import 'info_button.dart';
 import 'main.dart';
@@ -299,6 +300,24 @@ class _BusinessScreenState extends State<BusinessScreen> {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => ProjectsPage(canEdit: role != 'member', lead: role == 'owner' || role == 'ceo', departments: depts),
           )),
+        ),
+        IosTile(
+          icon: Icons.inventory,
+          color: const Color(0xFFFF9500),
+          title: tr('Заявки на МТО'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RequestsPage())),
+        ),
+        IosTile(
+          icon: Icons.today,
+          color: const Color(0xFF5AC8FA),
+          title: tr('Отчёт за день'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DayReportPage())),
+        ),
+        IosTile(
+          icon: Icons.payments,
+          color: const Color(0xFF30B0C7),
+          title: role == 'member' ? tr('Мои часы и зарплата') : tr('Зарплаты и отчёт за месяц'),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PayrollPage())),
         ),
       ]),
       if (role == 'owner') ..._ownerTools(depts),

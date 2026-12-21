@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { type Member, presence, type Role, workAction } from "./work.ts";
+import { moneyAction } from "./money.ts";
 
 // Бизнес (этап 4): компания, отделы, роли, приглашения, живая панель.
 // Таблицы закрыты от приложения (RLS без политик), всё идёт через эту функцию — она сама проверяет роль.
@@ -364,7 +365,8 @@ Deno.serve(withCors(async (req) => {
       }
     }
     if (me && company) {
-      const r = await workAction({ admin, uid, me, company, b, members: () => membersOf(company.id) });
+      const ctx = { admin, uid, me, company, b, members: () => membersOf(company.id) };
+      const r = (await workAction(ctx)) ?? (await moneyAction(ctx));
       if (r) return r;
     }
     return fail("action");

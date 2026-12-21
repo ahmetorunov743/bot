@@ -33,7 +33,11 @@ String workError(Map r) => switch (r['error']) {
       _ => bizError(r['error'] as String? ?? 'server'),
     };
 
-String fmtMinutes(int m) => m < 60 ? tr('{0} мин', ['$m']) : tr('{0} ч {1} мин', ['${m ~/ 60}', '${m % 60}']);
+String fmtMinutes(int m) => m < 60
+    ? tr('{0} мин', ['$m'])
+    : m % 60 == 0
+        ? tr('{0} ч', ['${m ~/ 60}'])
+        : tr('{0} ч {1} мин', ['${m ~/ 60}', '${m % 60}']);
 String fmtDate(String ymd) {
   final p = ymd.split('-');
   return p.length == 3 ? '${p[2]}.${p[1]}' : ymd;
