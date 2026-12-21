@@ -50,15 +50,15 @@ async function candidates(key: string): Promise<string[]> {
 type Msg = { role: "user" | "assistant"; content: string };
 type Meter = { micro: number; tin: number; tout: number; model?: string; effort: "low" | "medium"; fast?: boolean };
 
-export async function askOpenRouter(key: string, system: string, messages: Msg[], maxTokens: number, meter: Meter): Promise<string | null> {
-  const ids = await candidates(key);
+export async function askOpenRouter(key: string, system: string, messages: Msg[], maxTokens: number, meter: Meter, exact?: string): Promise<string | null> {
+  const ids = exact ? [exact] : await candidates(key);
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${OR_KEY}`,
       "HTTP-Referer": "https://ahmetorunov743.github.io/bot/",
-      "X-Title": "Koresh",
+      "X-Title": "Kimaro",
     },
     signal: AbortSignal.timeout(90_000),
     body: JSON.stringify({

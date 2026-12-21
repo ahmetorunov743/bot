@@ -2,9 +2,48 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:shared_preferences/shared_preferences.dart';
 
-// Палитра в тон логотипу: янтарь + оранжевый Orvena
-const kAccent = Color(0xFFFFB300);
-const kOrange = Color(0xFFFF5A36);
+/// Цветовая тема (палитра). Акцент — только на главных элементах: отправка, «купить», активное.
+class KPalette {
+  const KPalette(this.id, this.name, this.accent, this.second);
+  final String id;
+  final String name; // ключ перевода
+  final Color accent;
+  final Color second; // второй цвет для градиентов
+}
+
+const kPalettes = <KPalette>[
+  KPalette('orange', 'Оранжевая', Color(0xFFFF7A00), Color(0xFFFF4D2E)),
+  KPalette('amber', 'Янтарная', Color(0xFFFFB300), Color(0xFFFF7A00)),
+  KPalette('red', 'Красная', Color(0xFFFF453A), Color(0xFFFF2D55)),
+  KPalette('pink', 'Розовая', Color(0xFFFF375F), Color(0xFFBF5AF2)),
+  KPalette('purple', 'Фиолетовая', Color(0xFFBF5AF2), Color(0xFF5E5CE6)),
+  KPalette('blue', 'Синяя', Color(0xFF0A84FF), Color(0xFF5E5CE6)),
+  KPalette('teal', 'Бирюзовая', Color(0xFF30B0C7), Color(0xFF0A84FF)),
+  KPalette('green', 'Зелёная', Color(0xFF30D158), Color(0xFF30B0C7)),
+];
+
+/// Выбранная палитра; по умолчанию ярко-оранжевая. Хранится на устройстве.
+final palette = ValueNotifier<KPalette>(kPalettes.first);
+const _paletteKey = 'palette';
+
+Future<void> loadPalette() async {
+  try {
+    final v = (await SharedPreferences.getInstance()).getString(_paletteKey);
+    palette.value = kPalettes.firstWhere((p) => p.id == v, orElse: () => kPalettes.first);
+  } catch (_) {}
+}
+
+Future<void> setPalette(KPalette p) async {
+  palette.value = p;
+  try {
+    await (await SharedPreferences.getInstance()).setString(_paletteKey, p.id);
+  } catch (_) {}
+}
+
+Color get kAccent => palette.value.accent;
+Color get kOrange => palette.value.second;
+/// Цвет текста/иконок поверх акцента: на светлых акцентах — чёрный, на тёмных — белый
+Color get kOnAccent => kAccent.computeLuminance() > 0.35 ? Colors.black : Colors.white;
 
 /// Тема: системная / светлая / тёмная. Хранится локально на устройстве.
 final themeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
@@ -61,13 +100,13 @@ ThemeData buildTheme(Brightness b) {
     seedColor: kAccent,
     brightness: b,
     primary: kAccent,
-    onPrimary: Colors.black,
+    onPrimary: kOnAccent,
     secondary: kOrange,
     surface: surface,
   );
   final k = KColors(
     myBubble: kAccent,
-    onMyBubble: Colors.black,
+    onMyBubble: kOnAccent,
     botBubble: dark ? const Color(0xFF1C1C1E) : Colors.white,
     muted: dark ? Colors.white54 : Colors.black45,
     card: surface,
@@ -104,10 +143,14 @@ ThemeData buildTheme(Brightness b) {
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: kAccent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: kAccent,
-        foregroundColor: Colors.black,
+        foregroundColor: kOnAccent,
         minimumSize: const Size.fromHeight(50),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),

@@ -278,13 +278,13 @@ class _AuthScreenState extends State<AuthScreen> {
                   if (_info != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
-                      child: Text(_info!, style: const TextStyle(color: kAccent)),
+                      child: Text(_info!, style: TextStyle(color: kAccent)),
                     ),
                   const SizedBox(height: 18),
                   FilledButton(
                     onPressed: _busy ? null : _submit,
                     child: _busy
-                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                        ? SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: kOnAccent))
                         : Text(_signup ? tr('Создать аккаунт') : tr('Войти')),
                   ),
                   const SizedBox(height: 8),

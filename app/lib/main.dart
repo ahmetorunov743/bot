@@ -17,6 +17,7 @@ import 'i18n.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadThemeMode();
+  await loadPalette();
   await loadLang();
   // Сессия сохраняется на устройстве (на вебе — в localStorage) и сама обновляется
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
@@ -34,7 +35,9 @@ class KoreshApp extends StatelessWidget {
       valueListenable: appLang,
       builder: (_, lang, __) => ValueListenableBuilder<ThemeMode>(
       valueListenable: themeMode,
-      builder: (_, mode, __) => MaterialApp(
+      builder: (_, mode, __) => ValueListenableBuilder<KPalette>(
+      valueListenable: palette,
+      builder: (_, pal, __) => MaterialApp(
         key: ValueKey(lang),
         title: 'Kimaro',
         locale: Locale(lang),
@@ -45,6 +48,7 @@ class KoreshApp extends StatelessWidget {
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         home: const StartGate(),
+      ),
       ),
       ),
     );

@@ -90,7 +90,7 @@ class _TrialReminderState extends State<TrialReminder> {
           const SizedBox(width: 8),
           FilledButton(
             onPressed: _keep,
-            style: FilledButton.styleFrom(backgroundColor: kAccent, foregroundColor: Colors.black, minimumSize: const Size(0, 40)),
+            style: FilledButton.styleFrom(backgroundColor: kAccent, foregroundColor: kOnAccent, minimumSize: Size(0, 40)),
             child: Text(tr('Оставить')),
           ),
         ]),

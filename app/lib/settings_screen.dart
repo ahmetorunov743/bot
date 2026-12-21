@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'billing.dart';
 import 'config.dart';
 import 'legal.dart';
 import 'main.dart';
@@ -32,6 +33,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _voice = 'm_low';
   String _modelPref = 'best';
   bool _paid = false;
+  String _plan = 'free';
   String? _sampleLoading;
   String? _samplePlaying;
   final _player = PcmPlayer();
@@ -59,6 +61,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final until = DateTime.tryParse((p?['plan_until'] as String?) ?? '');
       if (until != null && until.isBefore(DateTime.now())) plan = 'free';
       if (plan == 'free' && p?['is_premium'] == true) plan = 'pro';
+      if (plan == 'free') {
+        // Режим запуска: у всех минимум Plus
+        Billing.loadState().then((b) {
+          if (mounted && b.effective != 'free') setState(() { _plan = b.effective; _paid = true; });
+        });
+      }
       setState(() {
         _name.text = (p?['name'] as String?) ?? '';
         _mat = (p?['mat'] as bool?) ?? false;
@@ -67,6 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _voice = (p?['voice'] as String?) ?? 'm_low';
         _modelPref = (p?['model_pref'] as String?) ?? 'best';
         _paid = plan != 'free';
+        _plan = plan;
         _loaded = true;
       });
     }).catchError((_) {
@@ -106,7 +115,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           for (final e in kLangs.entries)
             ListTile(
               title: Text(e.value),
-              trailing: e.key == appLang.value ? const Icon(Icons.check, color: kAccent) : null,
+              trailing: e.key == appLang.value ? Icon(Icons.check, color: kAccent) : null,
               onTap: () => Navigator.of(c).pop(e.key),
             ),
         ]),
@@ -194,43 +203,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Модели по тарифам — тот же список, что на сервере (chat/models.ts). Первая — по умолчанию.
+  static const _planModels = <String, List<String>>{
+    'free': ['nemo'],
+    'plus': ['mini', 'sonnet'],
+    'pro': ['nemotron', 'sonnet', 'opus'],
+    'business_director': ['nova', 'opus'],
+    'business_member': ['nemotron'],
+  };
+
+  (String, String, IconData) _modelInfo(String k) => switch (k) {
+        'nemo' => ('Mistral Nemo', tr('Быстрая модель для каждого дня'), Icons.bolt),
+        'mini' => ('GPT-4o mini', tr('Быстрая и экономная'), Icons.bolt),
+        'nemotron' => ('NVIDIA Nemotron 3 Ultra', tr('Быстрая'), Icons.bolt),
+        'nova' => ('Amazon Nova 2 Lite', tr('Быстрая и экономная'), Icons.bolt),
+        'sonnet' => ('Claude Sonnet 5.5', tr('Умная, для большинства задач'), Icons.auto_awesome),
+        'opus' => ('Claude Opus 5.5', tr('Самая умная — для сложных задач'), Icons.workspace_premium),
+        _ => (k, '', Icons.memory),
+      };
+
   Widget _modelPicker() {
-    if (!_paid) {
-      return ListTile(
-        leading: Icon(Icons.bolt),
-        title: Text(tr('Быстрая модель')),
-        subtitle: Text(tr('На Free доступна только быстрая модель. Умная — в Plus и Pro.')),
-      );
-    }
-    final opts = [
-      ('best', tr('Кореш (Claude) — лучшая'), tr('Умный и надёжный, по умолчанию'), Icons.auto_awesome),
-      ('fast', tr('Кореш — быстрая'), tr('Отвечает шустрее, тратит меньше'), Icons.bolt),
-      ('gpt', 'GPT', 'OpenAI', Icons.psychology),
-      ('grok', 'Grok', 'xAI', Icons.rocket_launch),
-      ('deepseek', 'DeepSeek', tr('Сильный в коде и математике, дешёвый'), Icons.calculate),
-      ('nova', 'Amazon Nova', 'Amazon', Icons.cloud),
-      ('nemotron', 'NVIDIA Nemotron', 'NVIDIA', Icons.memory),
-      ('qwen', 'Qwen', 'Alibaba', Icons.translate),
-      ('kimi', 'Kimi', 'Moonshot AI', Icons.nights_stay),
-    ];
+    final list = _planModels[_plan] ?? _planModels['free']!;
+    final current = list.contains(_modelPref) ? _modelPref : list.first;
     return Column(
       children: [
-        for (final o in opts)
-          ListTile(
-            leading: Icon(o.$4),
-            title: Text(o.$2),
-            subtitle: Text(o.$3),
-            trailing: _modelPref == o.$1 ? const Icon(Icons.check_circle) : null,
-            selected: _modelPref == o.$1,
-            onTap: () => _setModel(o.$1),
+        for (final k in list)
+          Builder(builder: (_) {
+            final m = _modelInfo(k);
+            return ListTile(
+              leading: Icon(m.$3),
+              title: Text(m.$1),
+              subtitle: Text(k == list.first && list.length > 1 ? '${m.$2} · ${tr('по умолчанию')}' : m.$2),
+              trailing: current == k ? Icon(Icons.check_circle, color: kAccent) : null,
+              selected: current == k,
+              onTap: list.length > 1 ? () => _setModel(k) : null,
+            );
+          }),
+        if (_plan == 'free' || _plan == 'plus')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text(
+              _plan == 'free'
+                  ? tr('Claude Sonnet и GPT-4o mini — в Plus. Claude Opus и Kimaro Код — в Pro.')
+                  : tr('Claude Opus, Kimaro Код и плагины — в Pro.'),
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Text(
-            tr('Другие модели работают через OpenRouter. Характер Кореша тот же. Если модель недоступна — ответит Claude.'),
-            style: TextStyle(fontSize: 12),
-          ),
-        ),
       ],
     );
   }
@@ -283,6 +301,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// 8 цветовых тем: кружки, выбранный — с галочкой
+  Widget _palettePicker() {
+    return ValueListenableBuilder<KPalette>(
+      valueListenable: palette,
+      builder: (_, cur, __) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(tr('Цвет: {0}', [tr(cur.name)]), style: TextStyle(color: KColors.of(context).muted, fontSize: 13)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 12, runSpacing: 12, children: [
+            for (final p in kPalettes)
+              Semantics(
+                button: true,
+                selected: p.id == cur.id,
+                label: tr(p.name),
+                child: GestureDetector(
+                  onTap: () => setPalette(p),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(colors: [p.accent, p.second], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                      border: Border.all(color: p.id == cur.id ? Theme.of(context).colorScheme.onSurface : Colors.transparent, width: 2.5),
+                    ),
+                    child: p.id == cur.id ? Icon(Icons.check, size: 20, color: p.accent.computeLuminance() > 0.35 ? Colors.black : Colors.white) : null,
+                  ),
+                ),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   Widget _themePicker() {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeMode,
@@ -325,7 +379,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ListTile(
                     leading: CircleAvatar(
                       backgroundColor: kAccent,
-                      foregroundColor: Colors.black,
+                      foregroundColor: kOnAccent,
                       child: Text(_name.text.isEmpty ? '🤙' : _name.text.characters.first.toUpperCase()),
                     ),
                     title: TextField(
@@ -385,11 +439,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 IosSection(
                   header: tr('Модель ИИ'),
-                  footer: _paid ? tr('Лучшая — умнее, быстрая — отвечает шустрее.') : null,
+                  footer: tr('Kimaro помнит тебя и говорит в твоём стиле на любой модели.'),
                   children: [_modelPicker()],
                 ),
                 IosSection(header: tr('Оформление'), children: [
                   _themePicker(),
+                  _palettePicker(),
                   IosTile(
                     icon: Icons.language,
                     color: const Color(0xFF007AFF),

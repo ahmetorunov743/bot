@@ -4,17 +4,14 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
-import { askOpenRouter, isOrChoice } from "./openrouter.ts";
+import { askOpenRouter, OR_KEY } from "./openrouter.ts";
+import { claudeFallback, pickModel } from "./models.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
 import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
 import { checkBudget, claudeMicro, effectivePlan, isPaid, limitError, limitReply, type Plan, spend, tierOf } from "./plans.ts";
 
 // Бесплатным — дешёвая модель, премиуму — умная
 const MODEL_FREE = Deno.env.get("KORESH_MODEL_FREE") ?? "claude-haiku-5-5";
-const MODEL_PREMIUM = Deno.env.get("KORESH_MODEL_PREMIUM") ?? "claude-opus-5-5";
-// После оплаты по умолчанию — лучшая модель; юзер может сам выбрать быструю (profiles.model_pref)
-const MODEL_PLUS = Deno.env.get("KORESH_MODEL_PLUS") ?? "claude-sonnet-5-5";
-const MODEL_PRO = Deno.env.get("KORESH_MODEL_PRO") ?? "claude-sonnet-5-5";
 const PAID_REPLY_TOKENS = Number(Deno.env.get("PAID_REPLY_MAX_TOKENS") ?? "8000");
 const PREMIUM_DAILY_LIMIT = Number(Deno.env.get("PREMIUM_DAILY_LIMIT") ?? "500");
 const PER_MINUTE_LIMIT = Number(Deno.env.get("PER_MINUTE_LIMIT") ?? "10");
@@ -366,12 +363,12 @@ Deno.serve(withCors(async (req) => {
   // deno-lint-ignore no-explicit-any
   const searches: any[] = []; // результаты поиска — из них фоном пополняем общую базу знаний
   try {
-    // Платным по умолчанию — лучшая модель; «быстрая» по выбору юзера. Бесплатным — только быстрая.
-    const smart = paid && profile.model_pref !== "fast";
-    const model = !smart ? MODEL_FREE
-      : tierOf(plan) === "pro" ? (profile.is_premium && profile.plan !== "pro" ? MODEL_PREMIUM : MODEL_PRO)
-      : MODEL_PLUS;
-    meter.effort = smart ? "medium" : "low";
+    // Модель по тарифу (models.ts): выбор юзера, если тариф его разрешает, иначе самая выгодная
+    const pick = pickModel(plan, profile.model_pref);
+    const fallbackModel = claudeFallback(plan);
+    const model = pick.via === "claude" ? pick.id : fallbackModel;
+    const smart = pick.key !== "nemo";
+    meter.effort = pick.key === "opus" ? "medium" : "low";
     meter.fast = !smart;
     const maxReply = paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     const ghToken = await getUserToken(admin, userId).catch(() => null);
@@ -389,16 +386,15 @@ Deno.serve(withCors(async (req) => {
       userContent = got.needsClaude ? [...got.blocks, { type: "text", text: full }] : full;
     }
     const convo: CMsg[] = [...history, { role: "user", content: userContent }];
-    // Выбрана модель через OpenRouter (GPT, Grok, Nova, NVIDIA…) — если она упала, отвечает Claude.
-    // Фото и PDF разбирает только Claude.
-    let orFamily: string | null = smart && !needsClaude && isOrChoice(profile.model_pref) ? profile.model_pref : null;
+    // Модель через OpenRouter (Nemo, GPT-4o mini, Nemotron, Nova). Упала — отвечает Claude. Фото и PDF — только Claude.
+    let orModel: string | null = pick.via === "or" && !needsClaude ? pick.id : null;
     const brain = async (): Promise<string | null> => {
-      if (orFamily) {
+      if (orModel && OR_KEY) {
         try {
-          return await askOpenRouter(orFamily, system, flat(convo), maxReply, meter);
+          return await askOpenRouter(pick.key, system, flat(convo), maxReply, meter, orModel);
         } catch (e) {
           console.error("openrouter failed, fallback to claude:", String(e).slice(0, 300));
-          orFamily = null;
+          orModel = null;
         }
       }
       return ask(model, system, convo, maxReply, meter);

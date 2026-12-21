@@ -267,7 +267,7 @@ class PendingStrip extends StatelessWidget {
                   alignment: Alignment.center,
                   child: a.failed
                       ? const Icon(Icons.error_outline_rounded, color: Colors.redAccent)
-                      : const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: kAccent)),
+                      : SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: kAccent)),
                 ),
               ),
             Positioned(
@@ -297,7 +297,7 @@ List<Color> _colorsFor(String ext) => switch (kindOf(ext)) {
           ? const [Color(0xFFFF5A5A), Color(0xFFD62F2F)]
           : ext == 'docx'
               ? const [Color(0xFF3FA9FF), Color(0xFF2F6BFF)]
-              : const [kAccent, kOrange],
+              : [kAccent, kOrange],
     };
 
 IconData _iconFor(String ext) => switch (kindOf(ext)) {

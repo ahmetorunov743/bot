@@ -753,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> {
             onTap: _openSettings,
             leading: CircleAvatar(
               backgroundColor: kAccent,
-              foregroundColor: Colors.black,
+              foregroundColor: kOnAccent,
               child: Text(_name.isEmpty ? '🤙' : _name.characters.first.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
             title: Text(_name.isEmpty ? tr('Профиль') : _name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -868,7 +868,9 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _roundBtn(IconData icon, VoidCallback? onTap, {Color bg = kAccent, Color fg = Colors.black, String? tooltip}) => Tooltip(
+  Widget _roundBtn(IconData icon, VoidCallback? onTap, {Color? bg, Color? fg, String? tooltip}) => _roundBtnImpl(icon, onTap, bg ?? kAccent, fg ?? kOnAccent, tooltip);
+
+  Widget _roundBtnImpl(IconData icon, VoidCallback? onTap, Color bg, Color fg, String? tooltip) => Tooltip(
         message: tooltip ?? '',
         child: Material(
           color: onTap == null ? bg.withValues(alpha: 0.4) : bg,
@@ -1004,7 +1006,7 @@ class _MicButtonState extends State<_MicButton> with SingleTickerProviderStateMi
           child: SizedBox(
             width: 44,
             height: 44,
-            child: Icon(widget.listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: widget.listening ? Colors.white : Colors.black),
+            child: Icon(widget.listening ? Icons.stop_rounded : Icons.mic_none_rounded, color: widget.listening ? Colors.white : kOnAccent),
           ),
         ),
       ),
@@ -1482,8 +1484,8 @@ class _FileCard extends StatelessWidget {
         Container(
           width: 44,
           height: 44,
-          decoration: BoxDecoration(gradient: const LinearGradient(colors: [kAccent, kOrange]), borderRadius: BorderRadius.circular(12)),
-          child: Icon(_icon(seg.ext), color: Colors.black),
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [kAccent, kOrange]), borderRadius: BorderRadius.circular(12)),
+          child: Icon(_icon(seg.ext), color: kOnAccent),
         ),
         const SizedBox(width: 12),
         Expanded(

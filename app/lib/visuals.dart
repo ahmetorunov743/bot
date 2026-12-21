@@ -237,10 +237,10 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
                 height: s * 0.46,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: const RadialGradient(
-                    center: Alignment(-0.3, -0.4),
-                    colors: [Color(0xFFFFD36B), kAccent, Color(0xFFB36B00)],
-                    stops: [0, 0.45, 1],
+                  gradient: RadialGradient(
+                    center: const Alignment(-0.3, -0.4),
+                    colors: [Color.lerp(kAccent, Colors.white, 0.45)!, kAccent, Color.lerp(kAccent, Colors.black, 0.35)!],
+                    stops: const [0, 0.45, 1],
                   ),
                   boxShadow: [BoxShadow(color: kAccent.withValues(alpha: 0.55), blurRadius: s * 0.35)],
                 ),
@@ -259,7 +259,7 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
           height: d,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            gradient: SweepGradient(colors: [Colors.transparent, Colors.transparent, kAccent, kOrange], stops: const [0, 0.4, 0.75, 1]),
+            gradient: SweepGradient(colors: [Colors.transparent, Colors.transparent, kAccent, kOrange], stops: [0, 0.4, 0.75, 1]),
           ),
           child: Padding(
             padding: EdgeInsets.all(w),

@@ -20,22 +20,26 @@ class _PlanInfo {
 
 List<_PlanInfo> get _plans => [
   _PlanInfo('free', 'Free', tr('Бесплатно'), [
+    tr('Модель: Mistral Nemo'),
     tr('Сообщения каждый день'),
     tr('Kimaro помнит, что ты о себе рассказываешь'),
     tr('Картинки и звонки — понемногу'),
     tr('Фото и файлы в чате, простые файлы: PDF, HTML, CSS, PHP'),
   ]),
   _PlanInfo('plus', 'Plus', tr('\$7.5 / месяц'), [
+    tr('Модели: Claude Sonnet 5.5 и GPT-4o mini'),
     tr('Лимит в 4 раза больше, чем на Free'),
     tr('В 4 раза больше картинок'),
     tr('Надёжное хранилище для твоих файлов'),
     tr('Думает дольше и отвечает подробнее, живая озвучка'),
   ], trial: true),
   _PlanInfo('pro', 'Pro', tr('\$20 / месяц'), [
+    tr('Модели на выбор: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5'),
+    tr('Kimaro Код и плагины'),
     tr('Лимит в 3 раза больше, чем на Plus'),
     tr('В 2 раза больше картинок, чем на Plus'),
     tr('В 3 раза больше места для файлов, чем на Plus'),
-    tr('Премиум-модели, длинные звонки, код и плагины'),
+    tr('Длинные звонки'),
   ], yearly: true, trial: true),
 ];
 
@@ -350,7 +354,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Widget _badge(String text) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(color: kAccent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20)),
-        child: Text(text, style: const TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w600)),
+        child: Text(text, style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w600)),
       );
 
   Widget _planCard(_PlanInfo p, KColors k) {
@@ -374,7 +378,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           Text(p.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const Spacer(),
           if (!_st.launchMode || p.id == 'free')
-            Text(_price(p), style: const TextStyle(fontWeight: FontWeight.w600, color: kAccent)),
+            Text(_price(p), style: TextStyle(fontWeight: FontWeight.w600, color: kAccent)),
         ]),
         if (!_st.launchMode && (_trialAvailable(p) || (p.yearly && _period == 'year'))) ...[
           const SizedBox(height: 6),
@@ -388,7 +392,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('✓  ', style: TextStyle(color: kAccent)),
+              Text('✓  ', style: TextStyle(color: kAccent)),
               Expanded(child: Text(t)),
             ]),
           ),
@@ -450,7 +454,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               _period == 'year'
                   ? tr('от {0} / год за место', [_usd(BusinessBilling.memberUsd * 12 * (1 - BusinessBilling.yearDiscount))])
                   : tr('от {0} / месяц за место', [_usd(BusinessBilling.memberUsd)]),
-              style: const TextStyle(fontWeight: FontWeight.w600, color: kAccent),
+              style: TextStyle(fontWeight: FontWeight.w600, color: kAccent),
             ),
         ]),
         if (_period == 'year' && !mine) ...[const SizedBox(height: 6), _badge(tr('−20% за год'))],
@@ -464,7 +468,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('✓  ', style: TextStyle(color: kAccent)),
+              Text('✓  ', style: TextStyle(color: kAccent)),
               Expanded(child: Text(t)),
             ]),
           ),
@@ -525,7 +529,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             Row(children: [
               Text(period == 'year' ? tr('Итого за год') : tr('Итого в месяц'), style: const TextStyle(fontWeight: FontWeight.w600)),
               const Spacer(),
-              Text(_usd(sum), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: kAccent)),
+              Text(_usd(sum), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: kAccent)),
             ]),
             if (existing != null)
               Padding(
