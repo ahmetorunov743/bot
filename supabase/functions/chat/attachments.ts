@@ -36,10 +36,11 @@ export function parseAttachments(raw: unknown, userId: string): Att[] {
 
 /** Служебная строка в сохранённом сообщении — приложение рисует по ней превью */
 export const marker = (a: Att) => `[[att:${a.path}|${a.name}]]`;
-const MARKER_RE = /^\[\[att:[^\]\n]*\]\]\s*$/gm;
+const MARKER_RE = /^\[\[(att|confirm|img|doc):[^\]\n]*\]\]\s*$/gm;
 /** Для истории модели: вместо служебных строк — просто упоминание файла */
 export const markersToText = (s: string) =>
-  s.replace(/^\[\[att:[^|\]\n]*\|([^\]\n]*)\]\]\s*$/gm, "[вложение: $1]");
+  s.replace(/^\[\[att:[^|\]\n]*\|([^\]\n]*)\]\]\s*$/gm, "[вложение: $1]")
+    .replace(/^\[\[confirm:[^\]\n]*\]\]\s*$/gm, "[карточка подтверждения действия показана пользователю]");
 export const stripMarkers = (s: string) => s.replace(MARKER_RE, "").trim();
 
 function sniffImage(b: Uint8Array): string | null {

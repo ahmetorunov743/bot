@@ -20,6 +20,7 @@ import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
 import 'code_screen.dart';
+import 'plugin_actions.dart';
 import 'plugins_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
@@ -258,6 +259,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final sentAtts = _atts.where((a) => a.ready && !a.failed).toList();
     if (text.isEmpty && sentAtts.isEmpty) return;
+    // Набрали «да»/«нет», а бот ждёт подтверждения действия — жмём кнопку карточки, а не шлём сообщение
+    final yn = sentAtts.isEmpty ? yesNo(text) : null;
+    if (yn != null) {
+      final last = _msgs.lastWhere((m) => m.role == 'assistant', orElse: () => ChatMsg(role: 'assistant', content: ''));
+      final pend = last.segments.whereType<ConfirmSeg>().toList();
+      if (pend.isNotEmpty) {
+        try {
+          final row = await loadAction(pend.last.id);
+          if (row != null && row['status'] == 'pending') {
+            _input.clear();
+            confirmBus.value = (pend.last.id, yn);
+            confirmBus.value = null;
+            return;
+          }
+        } catch (_) {}
+      }
+    }
     _input.clear();
     _atts.clear();
     final mine = ChatMsg(role: 'user', content: [text, ...sentAtts.map(attMarker)].where((x) => x.isNotEmpty).join('\n\n'));
@@ -1103,6 +1121,7 @@ class _BotMessage extends StatelessWidget {
                 ),
               ImageSeg(:final path) => _ImageCard(path: path),
               final DocSeg d => _DocCard(seg: d),
+              ConfirmSeg(:final id) => ConfirmCard(key: ValueKey('cf-$id'), id: id),
             },
           if (!msg.system)
             Row(children: [

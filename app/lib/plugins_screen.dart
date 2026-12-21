@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'billing.dart';
+import 'info_button.dart';
 import 'main.dart';
+import 'plugin_actions.dart';
+import 'subscription_screen.dart';
 import 'theme.dart';
 import 'i18n.dart';
 
@@ -21,6 +25,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
   bool _configured = false;
   bool _connected = false;
   bool _enabled = false;
+  bool _pro = false;
   String? _login;
 
   @override
@@ -44,10 +49,12 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
 
   Future<void> _load() async {
     try {
+      final st = await Billing.loadState();
       final res = await supa.functions.invoke('github', body: {'action': 'status'});
       final d = res.data as Map<String, dynamic>;
       if (!mounted) return;
       setState(() {
+        _pro = const {'pro', 'business_director', 'business_member'}.contains(st.effective);
         _configured = d['configured'] == true;
         _connected = d['connected'] == true;
         _enabled = d['enabled'] == true;
@@ -103,49 +110,102 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
     }
   }
 
+  Widget _icon(IconData i, Color c) => Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(7)),
+        child: Icon(i, size: 18, color: Colors.white),
+      );
+
+  Widget _github(KColors k) => Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          leading: _icon(Icons.code, const Color(0xFF24292F)),
+          title: Row(children: [
+            const Text('GitHub'),
+            InfoButton('GitHub', tr('Kimaro читает твои репозитории, файлы и issues, предлагает правки кода, открывает pull request и issues. Любое изменение — только после твоего «да», и никогда прямо в главную ветку.'), size: 18),
+          ]),
+          subtitle: Text(
+            !_configured ? tr('Скоро') : (_connected ? tr('Подключён{0}', [_login != null ? ' как @$_login' : '']) : tr('Не подключён')),
+            style: TextStyle(color: k.muted),
+          ),
+          trailing: !_pro
+              ? Icon(Icons.lock_outline, color: k.muted)
+              : _connected
+                  ? Switch(value: _enabled, onChanged: _busy ? null : _toggle)
+                  : FilledButton(
+                      style: FilledButton.styleFrom(minimumSize: const Size(110, 36)),
+                      onPressed: (_busy || !_configured) ? null : _connect,
+                      child: Text(tr('Подключить'), style: const TextStyle(fontSize: 14)),
+                    ),
+        ),
+        if (_connected && _pro)
+          IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
+      ]);
+
+  Widget _soon(KColors k, IconData icon, Color color, String title, String info) => ListTile(
+        leading: _icon(icon, color),
+        title: Row(children: [Flexible(child: Text(title)), InfoButton(title, info, size: 18)]),
+        subtitle: Text(tr('Скоро — в следующем обновлении'), style: TextStyle(color: k.muted)),
+        trailing: _pro ? null : Icon(Icons.lock_outline, color: k.muted),
+      );
+
   @override
   Widget build(BuildContext context) {
     final k = KColors.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(tr('Плагины'), style: TextStyle(fontWeight: FontWeight.w600))),
+      appBar: AppBar(title: Text(tr('Плагины'), style: const TextStyle(fontWeight: FontWeight.w600))),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(padding: const EdgeInsets.only(top: 8), children: [
+                if (!_pro)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: kAccent.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+                    child: Row(children: [
+                      Icon(Icons.lock_outline, color: kAccent),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(tr('Плагины доступны в Pro и Бизнесе.'))),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionScreen())),
+                        child: Text(tr('Посмотреть Pro')),
+                      ),
+                    ]),
+                  ),
                 IosSection(
-                  header: tr('Разработка'),
-                  footer: _connected
-                      ? tr('Кореш может читать твои репозитории, файлы и issues. Любые изменения (коммит, PR) — только после твоего «да» в чате, и никогда прямо в main.')
-                      : tr('Подключи GitHub, чтобы Кореш смотрел твой код, искал по репозиториям и читал issues.'),
+                  header: tr('Закреплённые'),
+                  footer: tr('Перед любым изменением в GitHub и отправкой письма Kimaro показывает, что именно сделает, и ждёт твоего «да».'),
                   children: [
-                    ListTile(
-                      leading: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(color: const Color(0xFF24292F), borderRadius: BorderRadius.circular(7)),
-                        child: const Icon(Icons.code, size: 18, color: Colors.white),
-                      ),
-                      title: const Text('GitHub'),
-                      subtitle: Text(
-                        !_configured ? tr('Скоро') : (_connected ? tr('Подключён{0}', [_login != null ? ' как @$_login' : '']) : tr('Не подключён')),
-                        style: TextStyle(color: k.muted),
-                      ),
-                      trailing: _connected
-                          ? Switch(value: _enabled, onChanged: _busy ? null : _toggle)
-                          : FilledButton(
-                              style: FilledButton.styleFrom(minimumSize: const Size(110, 36)),
-                              onPressed: (_busy || !_configured) ? null : _connect,
-                              child: Text(tr('Подключить'), style: TextStyle(fontSize: 14)),
-                            ),
-                    ),
-                    if (_connected)
-                      IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
+                    _github(k),
+                    _soon(k, Icons.flutter_dash, const Color(0xFF02569B), 'Flutter',
+                        tr('Помощник по разработке приложений на Flutter: разбирает ошибки, подсказывает пакеты, пишет экраны и логику.')),
+                    _soon(k, Icons.mail_rounded, const Color(0xFFEA4335), tr('Почта'),
+                        tr('Kimaro читает твою почту, находит нужные письма и готовит ответы. Письмо уходит только после твоего «да».')),
+                    _soon(k, Icons.directions_car_filled, const Color(0xFF34C759), tr('Диагностика машин'),
+                        tr('Разбор кодов ошибок и симптомов машины или мотоцикла. На Android можно подключить Bluetooth-адаптер OBD2 (ELM327): прочитать и сбросить ошибки, смотреть датчики.')),
                   ],
                 ),
-                IosSection(header: tr('Скоро'), children: [
-                  IosTile(icon: Icons.search, color: const Color(0xFF007AFF), title: tr('Поиск в интернете'), subtitle: tr('В разработке')),
-                  IosTile(icon: Icons.calendar_month, color: const Color(0xFFFF9500), title: tr('Календарь'), subtitle: tr('В разработке')),
+                IosSection(header: tr('Работа'), children: [
+                  _soon(k, Icons.add_to_drive, const Color(0xFF1FA463), tr('Google Диск'),
+                      tr('Kimaro работает с файлами, которые ты сам выберешь на Google Диске: читает, ищет и создаёт документы.')),
+                ]),
+                IosSection(header: tr('Дизайн'), children: [
+                  _soon(k, Icons.design_services, const Color(0xFFA259FF), 'Figma',
+                      tr('Kimaro смотрит твои макеты в Figma: структуру, цвета, тексты — и помогает перенести дизайн в код.')),
+                ]),
+                IosSection(header: tr('Музыка'), children: [
+                  _soon(k, Icons.music_note_rounded, const Color(0xFF1DB954), 'Spotify',
+                      tr('Плейлисты, поиск музыки и управление воспроизведением. Управлять плеером можно только с Spotify Premium. Музыку Kimaro не скачивает.')),
+                ]),
+                IosSection(children: [
+                  IosTile(
+                    icon: Icons.history,
+                    color: const Color(0xFF8E8E93),
+                    title: tr('Журнал действий'),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ActionsJournalScreen())),
+                  ),
                 ]),
               ]),
             ),

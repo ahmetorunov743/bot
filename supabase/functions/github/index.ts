@@ -11,6 +11,7 @@ import {
   revokeToken,
   saveToken,
 } from "./github.ts";
+import { execute, importRepo, listRepos, stage } from "./write.ts";
 
 // Плагин GitHub: status / start / finish / disconnect. Токен никогда не уходит клиенту.
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -42,9 +43,20 @@ function withCors(handler: (req: Request) => Promise<Response>) {
   };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Плагины — с Pro и в Бизнесе (Plus из режима запуска сюда не попадает) */
+async function isPro(userId: string): Promise<boolean> {
+  const { data: p } = await admin.from("profiles").select("plan, plan_until, banned").eq("id", userId).maybeSingle();
+  if (!p || p.banned) return false;
+  const live = !p.plan_until || Date.parse(p.plan_until) > Date.now();
+  return live && ["pro", "business_director", "business_member"].includes(p.plan);
+}
+
 Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
-  if (Number(req.headers.get("content-length") ?? 0) > 4096) return json({ error: "too_big" }, 413);
+  // propose из Kimaro Кода везёт файлы проекта
+  if (Number(req.headers.get("content-length") ?? 0) > 2_000_000) return json({ error: "too_big" }, 413);
 
   const jwt = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
   const { data: auth, error } = await admin.auth.getUser(jwt);
@@ -90,6 +102,58 @@ Deno.serve(withCors(async (req) => {
       await admin.from("github_tokens").delete().eq("user_id", userId);
       await admin.from("user_plugins").upsert({ user_id: userId, plugin: "github", enabled: false, updated_at: new Date().toISOString() });
       return json({ connected: false });
+    }
+    // ---------- Этап 6.1: подтверждение действий и Kimaro Код ----------
+    case "confirm": {
+      const id = typeof body.id === "string" && UUID_RE.test(body.id) ? body.id : null;
+      if (!id) return json({ error: "id" }, 400);
+      const { data: row } = await admin.from("plugin_actions").select("id, plugin, kind, payload, status, created_at")
+        .eq("id", id).eq("user_id", userId).maybeSingle();
+      if (!row || row.plugin !== "github") return json({ error: "not_found" }, 404);
+      if (row.status !== "pending") return json({ status: row.status });
+      if (Date.now() - Date.parse(row.created_at) > 24 * 3600_000) {
+        await admin.from("plugin_actions").update({ status: "expired", payload: {}, decided_at: new Date().toISOString() }).eq("id", id);
+        return json({ status: "expired" });
+      }
+      // Захватываем запись атомарно: двойное нажатие «Да» не выполнит действие дважды
+      const next = body.yes === true ? "running" : "rejected";
+      const { data: claimed } = await admin.from("plugin_actions")
+        .update({ status: next === "running" ? "done" : "rejected", decided_at: new Date().toISOString(), ...(next === "rejected" ? { payload: {} } : {}) })
+        .eq("id", id).eq("status", "pending").select("id");
+      if (!claimed?.length) return json({ status: "done" });
+      if (next === "rejected") return json({ status: "rejected" });
+      if (!(await isPro(userId))) {
+        await admin.from("plugin_actions").update({ status: "failed", result: "Нужен тариф Pro", payload: {} }).eq("id", id);
+        return json({ status: "failed", result: "Плагины доступны в Pro." });
+      }
+      const token = await getUserToken(admin, userId);
+      let status = "done", result: string;
+      try {
+        if (!token) throw new Error("GitHub не подключён");
+        result = await execute(token, row.kind, row.payload);
+      } catch (e) {
+        status = "failed";
+        result = (e as Error).message.slice(0, 300);
+      }
+      await admin.from("plugin_actions").update({ status, result, payload: {} }).eq("id", id);
+      return json({ status, result });
+    }
+    case "repos":
+    case "import":
+    case "propose": {
+      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
+      const token = await getUserToken(admin, userId);
+      if (!token) return json({ error: "not_connected", reply: "Сначала подключи GitHub в плагинах." }, 409);
+      try {
+        if (body.action === "repos") return json({ repos: await listRepos(token) });
+        if (body.action === "import") return json(await importRepo(token, String(body.repo ?? ""), typeof body.ref === "string" ? body.ref : undefined));
+        const st = stage("propose_changes", body);
+        const { data: a } = await admin.from("plugin_actions")
+          .insert({ user_id: userId, plugin: "github", kind: st.kind, summary: st.summary, payload: st.payload }).select("id").single();
+        return json({ id: a!.id, summary: st.summary });
+      } catch (e) {
+        return json({ error: "github", reply: (e as Error).message.slice(0, 300) }, 400);
+      }
     }
     default:
       return json({ error: "action" }, 400);

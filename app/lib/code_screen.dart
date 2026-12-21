@@ -17,6 +17,7 @@ import 'files.dart';
 import 'i18n.dart';
 import 'info_button.dart';
 import 'main.dart' show supa;
+import 'plugin_actions.dart';
 import 'subscription_screen.dart';
 import 'theme.dart';
 
@@ -30,25 +31,43 @@ const _maxFileBytes = 300 * 1024;
 const _storeKey = 'kimaro_code_v1';
 
 class CodeProject {
-  CodeProject({required this.id, required this.name, Map<String, String>? files, this.convId, List<Map<String, String>>? chat})
+  CodeProject({required this.id, required this.name, Map<String, String>? files, this.convId, List<Map<String, String>>? chat, this.ghRepo, this.ghRef, Map<String, String>? ghBase})
       : files = files ?? {},
-        chat = chat ?? [];
+        chat = chat ?? [],
+        ghBase = ghBase ?? {};
   final String id;
   String name;
   final Map<String, String> files;
   String? convId;
   final List<Map<String, String>> chat; // {role, content}
+  // Откуда проект открыт в GitHub: репозиторий, ветка и отпечатки файлов на момент открытия
+  String? ghRepo;
+  String? ghRef;
+  final Map<String, String> ghBase;
 
   int get bytes => files.entries.fold(0, (s, e) => s + e.key.length + e.value.length);
 
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'files': files, 'conv': convId, 'chat': chat};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'files': files, 'conv': convId, 'chat': chat, 'gh_repo': ghRepo, 'gh_ref': ghRef, 'gh_base': ghBase};
   static CodeProject fromJson(Map m) => CodeProject(
         id: m['id'] as String,
         name: m['name'] as String? ?? 'project',
         files: Map<String, String>.from((m['files'] as Map?) ?? const {}),
         convId: m['conv'] as String?,
         chat: [for (final c in (m['chat'] as List?) ?? const []) Map<String, String>.from(c as Map)],
+        ghRepo: m['gh_repo'] as String?,
+        ghRef: m['gh_ref'] as String?,
+        ghBase: Map<String, String>.from((m['gh_base'] as Map?) ?? const {}),
       );
+}
+
+/// Отпечаток содержимого файла (FNV-1a), одинаковый на сайте и в приложении
+String fileHash(String s) {
+  var h = 0x811c9dc5;
+  for (final c in s.codeUnits) {
+    h ^= c;
+    h = (h * 0x01000193) & 0xffffffff;
+  }
+  return '${h.toRadixString(16)}:${s.length}';
 }
 
 class _Store {
@@ -193,6 +212,7 @@ class CodeScreen extends StatefulWidget {
 
 class _CodeScreenState extends State<CodeScreen> {
   bool? _allowed;
+  bool _ghBusy = false;
   List<CodeProject> _projects = [];
   CodeProject? _p;
   String? _open;
@@ -397,6 +417,135 @@ class _CodeScreenState extends State<CodeScreen> {
     _save();
   }
 
+  String _ghErr(Object e) {
+    if (e is FunctionException) {
+      final d = e.details;
+      if (d is Map && d['reply'] is String) return d['reply'] as String;
+    }
+    return tr('GitHub не ответил, попробуй ещё раз');
+  }
+
+  Future<Map<String, dynamic>> _gh(Map<String, dynamic> body) async {
+    final r = await supa.functions.invoke('github', body: body);
+    return Map<String, dynamic>.from(r.data as Map);
+  }
+
+  Future<String?> _pickRepo({bool pushOnly = false}) async {
+    List repos;
+    try {
+      repos = (await _gh({'action': 'repos'}))['repos'] as List? ?? const [];
+    } catch (e) {
+      _snack(_ghErr(e));
+      return null;
+    }
+    if (pushOnly) repos = repos.where((r) => (r as Map)['push'] == true).toList();
+    if (!mounted) return null;
+    if (repos.isEmpty) {
+      _snack(tr('Нет доступных репозиториев'));
+      return null;
+    }
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(tr('Репозиторий')),
+        children: [
+          SizedBox(
+            width: 420,
+            height: math.min(420, 56.0 * repos.length),
+            child: ListView(children: [
+              for (final r in repos.cast<Map>())
+                ListTile(
+                  leading: Icon(r['private'] == true ? Icons.lock_outline : Icons.public, size: 18),
+                  title: Text(r['name'].toString(), overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(ctx, r['name'].toString()),
+                ),
+            ]),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _ghOpen() async {
+    final repo = await _pickRepo();
+    if (repo == null) return;
+    setState(() => _ghBusy = true);
+    try {
+      final d = await _gh({'action': 'import', 'repo': repo});
+      final files = Map<String, String>.from(d['files'] as Map? ?? const {});
+      final p = CodeProject(id: _newId(), name: repo.split('/').last, ghRepo: repo, ghRef: d['ref'] as String?);
+      final n = _addFiles(p, {for (final e in files.entries) e.key: Uint8List.fromList(utf8.encode(e.value))});
+      for (final e in p.files.entries) {
+        p.ghBase[e.key] = fileHash(e.value);
+      }
+      setState(() {
+        _projects.insert(0, p);
+        _select(p);
+      });
+      _save();
+      _snack(tr('Добавлено файлов: {0}', ['$n']));
+    } catch (e) {
+      _snack(_ghErr(e));
+    } finally {
+      if (mounted) setState(() => _ghBusy = false);
+    }
+  }
+
+  Future<void> _ghPush() async {
+    final p = _p;
+    if (p == null) return;
+    final repo = p.ghRepo ?? await _pickRepo(pushOnly: true);
+    if (repo == null) return;
+    // Только то, что поменялось с момента открытия
+    final changed = [
+      for (final e in p.files.entries)
+        if (p.ghBase[e.key] != fileHash(e.value)) {'path': e.key, 'content': e.value},
+    ];
+    final deleted = [for (final k in p.ghBase.keys) if (!p.files.containsKey(k)) k];
+    if (changed.isEmpty && deleted.isEmpty) {
+      _snack(tr('Нет изменений для отправки'));
+      return;
+    }
+    final title = (await _ask(tr('Название pull request'), hint: tr('Что изменилось')))?.trim();
+    if (title == null || title.isEmpty) return;
+    setState(() => _ghBusy = true);
+    Map<String, dynamic> st;
+    try {
+      st = await _gh({'action': 'propose', 'repo': repo, 'base': p.ghRef, 'title': title, 'files': changed, 'delete': deleted});
+    } catch (e) {
+      _snack(_ghErr(e));
+      if (mounted) setState(() => _ghBusy = false);
+      return;
+    } finally {
+      if (mounted) setState(() => _ghBusy = false);
+    }
+    if (!mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('Kimaro хочет выполнить действие')),
+        content: SingleChildScrollView(child: SelectableText(st['summary'].toString())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Нет'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Да, выполнить'))),
+        ],
+      ),
+    );
+    setState(() => _ghBusy = true);
+    try {
+      final (status, result) = await decideAction(st['id'].toString(), yes: yes == true);
+      if (status == 'done' && p.ghRepo == null) {
+        p.ghRepo = repo;
+        _save();
+      }
+      _snack(status == 'done' ? (result ?? tr('Выполнено')) : statusText(status) + (result != null ? ': $result' : ''));
+    } catch (e) {
+      _snack(_ghErr(e));
+    } finally {
+      if (mounted) setState(() => _ghBusy = false);
+    }
+  }
+
   Future<void> _projectMenu(String a) async {
     final p = _p;
     switch (a) {
@@ -408,6 +557,10 @@ class _CodeScreenState extends State<CodeScreen> {
         return _importZip();
       case 'export':
         return _exportZip();
+      case 'gh_open':
+        return _ghOpen();
+      case 'gh_push':
+        return _ghPush();
       case 'rename':
         final n = (await _ask(tr('Переименовать'), initial: p?.name ?? ''))?.trim();
         if (p == null || n == null || n.isEmpty) return;
@@ -545,6 +698,7 @@ class _CodeScreenState extends State<CodeScreen> {
             ),
         ]),
         actions: [
+          if (_ghBusy) const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
           InfoButton('Kimaro Код',
               tr('Kimaro Код — напарник-программист. Открой свои файлы или ZIP проекта, опиши задачу в чате — Kimaro прочитает проект, напишет или исправит код и сразу внесёт изменения в файлы. Любое изменение можно отменить. Файлы хранятся на этом устройстве, готовый проект скачивается ZIP-архивом.')),
           PopupMenuButton<String>(
@@ -553,7 +707,9 @@ class _CodeScreenState extends State<CodeScreen> {
               PopupMenuItem(value: 'new', child: Text(tr('Новый проект'))),
               PopupMenuItem(value: 'files', child: Text(tr('Открыть файлы'))),
               PopupMenuItem(value: 'zip', child: Text(tr('Открыть ZIP'))),
+              PopupMenuItem(value: 'gh_open', child: Text(tr('Открыть из GitHub'))),
               if (_p != null) ...[
+                PopupMenuItem(value: 'gh_push', child: Text(tr('Отправить в GitHub'))),
                 PopupMenuItem(value: 'export', child: Text(tr('Скачать ZIP'))),
                 PopupMenuItem(value: 'rename', child: Text(tr('Переименовать'))),
                 PopupMenuItem(value: 'delete', child: Text(tr('Удалить проект'), style: const TextStyle(color: Colors.redAccent))),

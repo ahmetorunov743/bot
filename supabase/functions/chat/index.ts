@@ -3,6 +3,7 @@ import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
+import { stage as stageGh } from "./ghwrite.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
 import { bizPrompt, guard, loadBiz } from "./business.ts";
 import { CODE_REPLY_TOKENS, codePrompt, parseWorkspace, type Workspace } from "./code.ts";
@@ -206,6 +207,7 @@ async function ask(model: string, system: string, messages: CMsg[], maxTokens: n
   return text || null;
 }
 
+const GH_WRITE = new Set(["propose_changes", "create_issue", "comment_issue"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const TITLE_PROMPT =
@@ -371,6 +373,7 @@ Deno.serve(withCors(async (req) => {
   // 5. Ответ кореша
   let reply: string | null = null;
   let biz: Awaited<ReturnType<typeof loadBiz>> = null;
+  const pending: string[] = []; // действия плагинов, ждущие «да»
   const meter = noMeter();
   const images: string[] = []; // нарисованные картинки (пути в Storage)
   const docs: { path: string; name: string }[] = []; // готовые документы (Word/Excel/PowerPoint/PDF)
@@ -385,7 +388,8 @@ Deno.serve(withCors(async (req) => {
     meter.effort = pick.key === "opus" ? "medium" : "low";
     meter.fast = !smart;
     const maxReply = codeMode ? CODE_REPLY_TOKENS : paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
-    const ghToken = await getUserToken(admin, userId).catch(() => null);
+    // Плагины (GitHub) — с Pro и в Бизнесе
+    const ghToken = tierOf(plan) === "pro" ? await getUserToken(admin, userId).catch(() => null) : null;
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
@@ -423,7 +427,18 @@ Deno.serve(withCors(async (req) => {
       if (!gh && !bi) break;
       let result: string;
       try {
-        result = gh ? await runTool(ghToken!, gh.name, gh.args) : await runBuiltin(ctx, bi!.name, bi!.args);
+        if (gh && GH_WRITE.has(gh.name)) {
+          // Меняющее действие: только готовим и ждём «да» пользователя
+          const st = stageGh(gh.name, gh.args);
+          const { data: a, error: e } = await admin.from("plugin_actions")
+            .insert({ user_id: userId, plugin: "github", kind: st.kind, summary: st.summary, payload: st.payload, conversation_id: conv?.id ?? null })
+            .select("id").single();
+          if (e || !a) throw new Error("не смог подготовить действие");
+          pending.push(a.id);
+          result = `Действие подготовлено и ЖДЁТ подтверждения пользователя (он видит карточку с кнопками «Да» / «Нет»). Ещё НЕ выполнено.\n${st.summary}`;
+        } else {
+          result = gh ? await runTool(ghToken!, gh.name, gh.args) : await runBuiltin(ctx, bi!.name, bi!.args);
+        }
       } catch (e) {
         result = `ошибка: ${(e as Error).message.slice(0, 200)}`;
       }
@@ -454,6 +469,8 @@ Deno.serve(withCors(async (req) => {
   // Картинки — служебной строкой, приложение покажет их под ответом
   if (images.length) reply += "\n\n" + images.map((p) => `[[img:${p}]]`).join("\n");
   if (docs.length) reply += "\n\n" + docs.map((d) => `[[doc:${d.path}|${d.name}]]`).join("\n");
+  // Карточки подтверждения — приложение покажет «что именно сделаю» и кнопки «Да» / «Нет»
+  if (pending.length) reply += "\n\n" + pending.map((id) => `[[confirm:${id}]]`).join("\n");
   // Списываем реальную цену (у всех тарифов) и пишем в журнал расходов
   await spend(admin, userId, plan, { kind: "chat", micro: meter.micro, model: meter.model, tin: meter.tin, tout: meter.tout, images: images.length });
 

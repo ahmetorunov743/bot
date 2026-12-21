@@ -36,6 +36,12 @@ class DocSeg extends Segment {
   String get ext => path.split('.').last;
 }
 
+/// Действие плагина (GitHub/почта), которое ждёт «да» пользователя
+class ConfirmSeg extends Segment {
+  ConfirmSeg(this.id);
+  final String id;
+}
+
 class FileSeg extends Segment {
   FileSeg(this.name, this.content);
   final String name;
@@ -73,6 +79,7 @@ List<Segment> parseSegments(String s) {
 }
 
 final _imgLine = RegExp(r'^\[\[img:([\w\-]+/[\w\-]+\.(?:png|jpe?g|webp))\]\]$');
+final _confirmLine = RegExp(r'^\[\[confirm:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\]$');
 final _docLine = RegExp(r'^\[\[doc:([\w\-]+/[\w\-]+\.(?:docx|xlsx|pptx|pdf))\|([^\]\|\n/\\]{1,90})\]\]$');
 
 void _addText(List<Segment> out, String t) {
@@ -86,7 +93,11 @@ void _addText(List<Segment> out, String t) {
   for (final line in t.split('\n')) {
     final m = _imgLine.firstMatch(line.trim());
     final d = _docLine.firstMatch(line.trim());
-    if (m != null) {
+    final c = _confirmLine.firstMatch(line.trim());
+    if (c != null) {
+      flush();
+      out.add(ConfirmSeg(c.group(1)!));
+    } else if (m != null) {
       flush();
       out.add(ImageSeg(m.group(1)!));
     } else if (d != null) {
@@ -145,7 +156,7 @@ List<TextPiece> splitLinks(String s) {
 }
 
 /// Ответ без служебных строк [[img:…]] — для копирования
-String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[(img|doc):[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
+String stripImageMarkers(String s) => s.replaceAll(RegExp(r'^\[\[(img|doc|confirm):[^\]\n]*\]\]\s*$', multiLine: true), '').trim();
 
 /// MIME для офисных документов
 String docMime(String ext) => switch (ext) {

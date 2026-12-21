@@ -8,6 +8,7 @@ import 'business_screen.dart';
 import 'config.dart';
 import 'legal.dart';
 import 'main.dart';
+import 'plugin_actions.dart';
 import 'plugins_screen.dart';
 import 'subscription_screen.dart';
 import 'support.dart';
@@ -436,6 +437,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     color: const Color(0xFF5856D6),
                     title: tr('Плагины'),
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen())),
+                  ),
+                  IosTile(
+                    icon: Icons.history,
+                    color: const Color(0xFF8E8E93),
+                    title: tr('Журнал действий'),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ActionsJournalScreen())),
                   ),
                 ]),
                 // Выбор голоса пока скрыт (вернём позже) — голос по умолчанию
