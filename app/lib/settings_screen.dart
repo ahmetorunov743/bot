@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'billing.dart';
+import 'business_screen.dart';
 import 'config.dart';
 import 'legal.dart';
 import 'main.dart';
@@ -423,6 +424,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     secondary: _icon(Icons.celebration, const Color(0xFFFF2D55)),
                     title: Text(tr('Режим «Весёлый»')),
                     subtitle: Text(tr('Больше шуток и лёгкости')),
+                  ),
+                  IosTile(
+                    icon: Icons.apartment,
+                    color: const Color(0xFF16223D),
+                    title: tr('Бизнес'),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BusinessScreen())),
                   ),
                   IosTile(
                     icon: Icons.extension,
