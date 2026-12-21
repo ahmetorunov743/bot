@@ -34,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _modelPref = 'best';
   bool _paid = false;
   String _plan = 'free';
+  static const _showVoicePicker = false;
   String? _sampleLoading;
   String? _samplePlaying;
   final _player = PcmPlayer();
@@ -430,7 +431,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen())),
                   ),
                 ]),
-                IosSection(
+                // Выбор голоса пока скрыт (вернём позже) — голос по умолчанию
+                if (_showVoicePicker) IosSection(
                   header: tr('Голос Кореша'),
                   footer: _paid
                       ? tr('Этим голосом Кореш читает ответы и говорит в звонке. Озвучка — ElevenLabs.')
