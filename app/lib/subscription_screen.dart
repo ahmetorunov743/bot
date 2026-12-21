@@ -183,17 +183,38 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 await _billing.sync();
                 await _load();
               },
-              child: ListView(padding: const EdgeInsets.all(16), children: [
+              child: LayoutBuilder(builder: (context, box) {
+               final wide = box.maxWidth >= 900;
+               final side = wide ? ((box.maxWidth - 1200) / 2).clamp(16.0, double.infinity) : 16.0;
+               return ListView(padding: EdgeInsets.fromLTRB(side, 16, side, 16), children: [
                 if (_st.launchMode) _launchBanner(k),
                 TrialReminder(state: _st),
-                _currentCard(k, current),
+                // На компьютере блок «Твой тариф» не растягиваем на весь экран
+                Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 640 : double.infinity),
+                    child: _currentCard(k, current),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 if (!_st.launchMode) ...[
                   _periodSwitch(),
                   const SizedBox(height: 12),
                 ],
-                for (final p in _plans) _planCard(p, k),
-                if (showBusiness) _businessCard(k),
+                if (wide)
+                  // На компьютере тарифы стоят рядом, в один ряд
+                  IntrinsicHeight(
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      for (final (i, w) in [for (final p in _plans) _planCard(p, k), if (showBusiness) _businessCard(k)].indexed) ...[
+                        if (i > 0) const SizedBox(width: 12),
+                        Expanded(child: w),
+                      ],
+                    ]),
+                  )
+                else ...[
+                  for (final p in _plans) _planCard(p, k),
+                  if (showBusiness) _businessCard(k),
+                ],
                 const SizedBox(height: 8),
                 Text(
                   tr('Лимит общий на всё: переписку, файлы, картинки, звонки и озвучку. Он обновляется в течение дня, а умные модели и звонки расходуют его быстрее. Подробно — в «Условиях использования».{0}', [
@@ -203,7 +224,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   ]),
                   style: TextStyle(color: k.muted, fontSize: 13),
                 ),
-              ]),
+              ]);
+              }),
             ),
     );
   }
@@ -472,6 +494,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               Expanded(child: Text(t)),
             ]),
           ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _bizInfo,
+            icon: const Icon(Icons.info_outline_rounded, size: 18),
+            label: Text(tr('Подробнее')),
+          ),
+        ),
         if (kIsWeb && !_st.launchMode || kIsWeb && mine) ...[
           const SizedBox(height: 10),
           SizedBox(
@@ -484,6 +514,38 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         ],
         if (mine) Padding(padding: const EdgeInsets.only(top: 8), child: Text(tr('Активен'), style: TextStyle(color: k.muted))),
       ]),
+    );
+  }
+
+  // «Подробнее» про Бизнес: кто платит, чем, за что и как отменить
+  Future<void> _bizInfo() async {
+    final d = _usd(BusinessBilling.directorUsd), m = _usd(BusinessBilling.memberUsd);
+    final k = KColors.of(context);
+    Widget sec(String title, String body) => Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            const SizedBox(height: 4),
+            Text(body, style: TextStyle(color: k.muted, height: 1.4)),
+          ]),
+        );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85, maxWidth: 640),
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), children: [
+          Text(tr('Как устроен Бизнес'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 14),
+          sec(tr('За что ты платишь'), tr('Kimaro берёт на себя рутину компании: отделы, директора и сотрудники, учёт рабочего времени по геолокации, задачи на день, неделю и месяц, заявки на материалы и расчёт зарплат. У каждого сотрудника свой ИИ-помощник и Kimaro Код.')),
+          sec(tr('Сколько стоит'), tr('Оплата за места. Место директора — {0} в месяц: управление отделом, задачи, одобрение заявок, отчёты и умные модели для сложных задач. Место исполнителя — {1} в месяц: помощь ИИ в работе, отметка прихода и ухода, заявки на материалы. Исполнителя можно добавить, только когда в компании уже есть директор. При оплате за год — скидка 20%.', [d, m])),
+          sec(tr('Кто платит'), tr('Одна подписка на всю компанию — её оформляет главный. Сотрудники ничего не платят: главный приглашает их по ссылке.')),
+          sec(tr('Чем и как платишь'), tr('Банковской картой на сайте Kimaro через Stripe — международную платёжную систему. Данные карты вводятся на защищённой странице Stripe, Kimaro их не видит и не хранит. Деньги списываются автоматически раз в месяц или раз в год.')),
+          sec(tr('Если людей стало больше или меньше'), tr('Количество мест меняется в любой момент кнопкой «Изменить количество мест». Сумма пересчитывается сразу: за новое место доплачиваешь только за оставшиеся дни, за убранное — остаток вернётся в следующем счёте.')),
+          sec(tr('Как отменить'), tr('Кнопка «Счета и оплата» → отменить подписку. Бизнес работает до конца оплаченного периода, потом новых списаний не будет. Там же все счета и смена карты.')),
+        ]),
+      ),
     );
   }
 
