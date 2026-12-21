@@ -8,6 +8,24 @@ function cleanName(s: string | null): string | null {
 
 const LANG_NAMES: Record<string, string> = { en: "English", ru: "Russian", ar: "Arabic", hi: "Hindi" };
 
+/** Язык ответа: по буквам последнего сообщения; короткое/непонятное (эмодзи, «ok», файл) — язык приложения */
+export function replyLang(text: string, appLang: string | null | undefined): string {
+  const app = appLang && LANG_NAMES[appLang] ? appLang : "en";
+  const t = text.replace(/```[\s\S]*?```/g, " ").replace(/https?:\/\/\S+/g, " ");
+  const count = (re: RegExp) => (t.match(re) ?? []).length;
+  const cyr = count(/[А-Яа-яЁё]/g), ar = count(/[\u0600-\u06FF]/g), hi = count(/[\u0900-\u097F]/g), lat = count(/[A-Za-z]/g);
+  const best = Math.max(cyr, ar, hi);
+  if (best > 0 && best >= lat * 0.3) return cyr === best ? "ru" : ar === best ? "ar" : "hi";
+  if (lat >= 15) return "en"; // целая фраза латиницей
+  return app;
+}
+
+/** Последняя строка системного промпта — слабые модели слушаются её лучше всего */
+export function langDirective(code: string): string {
+  const name = LANG_NAMES[code] ?? "English";
+  return `\n\n## Reply language (most important)\nWrite your whole reply in ${name}. Only switch if the user explicitly asks for another language. Code, names and quotes stay as they are.`;
+}
+
 export const ABOUT = `## Who made you (answer only if asked)
 - You are Kimaro, an AI assistant made by Orvena Digital, a digital studio in Dubai (UAE). Founder: Akhmed Orunov (Ахмед Орунов), a developer from Dubai, who founded Kimaro in 2026.
 - Orvena Digital builds websites, web and mobile apps and AI solutions (assistants, business automation).

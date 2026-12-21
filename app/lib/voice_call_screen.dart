@@ -41,6 +41,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
       'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
   static const _maxCall = Duration(minutes: 9, seconds: 30); // соединение Live живёт ~10 минут
 
+  /// Насколько громко надо сказать, чтобы перебить Kimaro (эхо из динамика обычно тише)
+  static const _bargeIn = 0.22;
   final _recorder = AudioRecorder();
   late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
     ..repeat(reverse: true);
@@ -96,7 +98,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     Map<String, dynamic> t;
     try {
       final res = await supa.functions
-          .invoke('voice-token', body: {'action': 'token', 'conversation_id': _convId})
+          .invoke('voice-token', body: {'action': 'token', 'conversation_id': _convId, 'lang': appLang.value})
           .timeout(const Duration(seconds: 25));
       t = (res.data as Map).cast<String, dynamic>();
     } on FunctionException catch (e) {
@@ -178,18 +180,22 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
 
   void _onMic(Uint8List chunk) {
     if (_muted || _closing || _endPending || chunk.isEmpty) return;
-    _send({
-      'realtimeInput': {
-        'audio': {'data': base64Encode(chunk), 'mimeType': 'audio/pcm;rate=16000'},
-      },
-    });
-    // Уровень громкости для анимации
+    // Уровень громкости (для анимации и чтобы отличить голос от эха)
     final bd = ByteData.sublistView(chunk);
     var peak = 0;
     for (var i = 0; i + 1 < chunk.length; i += 32) {
       peak = math.max(peak, bd.getInt16(i, Endian.little).abs());
     }
     final lvl = (peak / 32768).clamp(0.0, 1.0);
+    // Пока Kimaro говорит, микрофон слышит его же голос из динамика (эхоподавление на громкой связи
+    // не идеальное) — и модель перебивала сама себя. Тихое шлём как тишину, громкое (юзер перебивает) — как есть.
+    final botTalking = _phase == _Phase.speaking || _audio.hasAudio;
+    final out = botTalking && lvl < _bargeIn ? Uint8List(chunk.length) : chunk;
+    _send({
+      'realtimeInput': {
+        'audio': {'data': base64Encode(out), 'mimeType': 'audio/pcm;rate=16000'},
+      },
+    });
     if (mounted && (lvl - _level).abs() > 0.05) setState(() => _level = lvl);
     // Заговорил поверх кореша — сразу приглушаем его (не обрываем); если это был шум — возвращаем громкость
     final now = DateTime.now();

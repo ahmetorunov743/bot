@@ -54,7 +54,7 @@ const SAMPLES: Record<string, Record<VoiceKey, string>> = {
   },
 };
 // Модели по очереди (docs: ai.google.dev/gemini-api/docs/speech-generation)
-const TTS_MODELS = (Deno.env.get("TTS_MODEL") ?? "gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts")
+const TTS_MODELS = (Deno.env.get("TTS_MODEL") ?? "gemini-3.8-flash-tts,gemini-3.1-flash-tts-preview,gemini-2.5-flash-preview-tts")
   .split(",").map((m) => m.trim()).filter(Boolean);
 const FREE_TTS_DAILY = Number(Deno.env.get("FREE_TTS_DAILY") ?? "80");
 const PREMIUM_TTS_DAILY = Number(Deno.env.get("PREMIUM_TTS_DAILY") ?? "800");

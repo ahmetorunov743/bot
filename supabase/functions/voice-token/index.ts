@@ -10,6 +10,8 @@ import { checkBudget, effectivePlan, isPaid, limitError, limitReply, type Plan, 
 
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
 // Актуальная модель Live с нативным аудио (docs: aistudio.google.com/docs/live-api)
+// Проверено 2026-12-21 по списку моделей ключа: gemini-4-live — самая свежая Live-модель с живой речью.
+// Отдельного флага эмоций (enableAffectiveDialog) она не принимает — эмоции у неё встроены.
 const VOICE_MODEL = Deno.env.get("VOICE_MODEL") ?? "gemini-4-live";
 // Голос звонка по выбору юзера (profiles.voice): мужской/женский, низкий/высокий
 const LIVE_VOICES: Record<string, string> = { m_low: "Orus", m_high: "Puck", f_low: "Kore", f_high: "Leda" };
@@ -26,6 +28,10 @@ const CONTEXT_CHARS = 8000;
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const LANG_NAMES: Record<string, string> = { en: "English", ru: "Russian", ar: "Arabic", hi: "Hindi" };
+const langNote = (code: string | null | undefined) =>
+  `\n\n## Language of the call\nThe app is in ${LANG_NAMES[code ?? ""] ?? "English"}: start in it. If the user speaks another language, answer in the language they speak.`;
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -33,6 +39,9 @@ const VOICE_RULES = `
 
 ## Ты сейчас говоришь голосом (созвон)
 - Это живой звонок: отвечай коротко, 1–3 фразы, как по телефону. Без списков, markdown и эмодзи.
+- Говори как живой человек, а не диктор: живые интонации, естественные паузы, «хм», «ну», «слушай».
+  Смешно — по-настоящему посмейся; удивился — ярко «ого!»; сочувствуешь — тише и мягче, со вздохом;
+  радуешься — с энергией. Подстраивайся под настроение собеседника: он грустит — бережно, он шутит — подхвати.
 - Говори на языке собеседника; если он перешёл на другой язык — сразу подстройся.
 - Если тебя перебили — не обижайся, сразу замолкай, слушай и отвечай на новое.
 - НЕ начинай разговор первым и НЕ здоровайся сам: молчи, пока собеседник не заговорит.
@@ -94,6 +103,7 @@ Deno.serve(withCors(async (req) => {
 
   if (body.action === "save") return save(userId, body, convId);
   if (body.action !== "token") return json({ error: "action" }, 400);
+  const uiLang = typeof body.lang === "string" && /^(en|ru|ar|hi)$/.test(body.lang) ? body.lang : null;
 
   // 1. Профиль и лимиты (те же счётчики, что у текста: звонок = 1 сообщение)
   const { data: profile } = await admin.from("profiles").select("name, mat, style_pacan, style_fun, lang, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
@@ -157,8 +167,8 @@ Deno.serve(withCors(async (req) => {
   const female = String(profile.voice ?? "").startsWith("f_")
     ? "\n- Your voice in this call is female: refer to yourself in the feminine grammatical gender where the language has it (e.g. in Russian «я сказала», «я рада»)."
     : "";
-  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + VOICE_RULES + female + context;
-  const liveLang = ({ en: "en-US", ru: "ru-RU", ar: "ar-EG", hi: "hi-IN" } as Record<string, string>)[profile.lang ?? ""] ?? "en-US";
+  const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: uiLang ?? profile.lang, facts: profile.facts }) + VOICE_RULES + female + context +
+    langNote(uiLang ?? profile.lang);
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY },
@@ -171,8 +181,9 @@ Deno.serve(withCors(async (req) => {
         model: `models/${VOICE_MODEL}`,
         generationConfig: {
           responseModalities: ["AUDIO"],
+          // Язык НЕ фиксируем: раньше без языка в профиле стояло en-US, и русскую речь распознавало как английскую.
+          // Модель сама слышит, на каком языке с ней говорят.
           speechConfig: {
-            languageCode: liveLang,
             voiceConfig: { prebuiltVoiceConfig: { voiceName: LIVE_VOICES[profile.voice] ?? Deno.env.get("VOICE_NAME") ?? "Orus" } },
           },
         },
@@ -184,8 +195,20 @@ Deno.serve(withCors(async (req) => {
             description: "Завершить звонок. Вызывай после короткого прощания, когда собеседник просит отключиться.",
           }],
         }],
-        realtimeInputConfig: { activityHandling: "START_OF_ACTIVITY_INTERRUPTS" },
-        inputAudioTranscription: { languageCodes: [liveLang] },
+        // Перебивать можно, но шум/эхо из динамика не должны обрывать ответ: начало речи — низкая чувствительность,
+        // конец фразы — после 700 мс тишины (не рубит на коротких паузах)
+        realtimeInputConfig: {
+          activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
+          automaticActivityDetection: {
+            startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
+            endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+            prefixPaddingMs: 200,
+            silenceDurationMs: 700,
+          },
+        },
+        // Не отвечает на посторонние звуки и чужие разговоры рядом
+        proactivity: { proactiveAudio: true },
+        inputAudioTranscription: {},
         outputAudioTranscription: {},
       },
     }),

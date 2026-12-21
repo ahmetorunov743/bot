@@ -606,6 +606,7 @@ class _CodeScreenState extends State<CodeScreen> {
         'message': text,
         'conversation_id': p.convId,
         'mode': 'code',
+        'lang': appLang.value,
         'workspace': {
           'name': p.name,
           'active': _open,

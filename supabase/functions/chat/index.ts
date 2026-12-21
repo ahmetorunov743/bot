@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
+import { buildSystemPrompt, FACTS_PROMPT, langDirective, replyLang } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { stage as stageGh } from "./ghwrite.ts";
 import { getToken as getPlugToken } from "./oauthkit.ts";
@@ -291,6 +291,7 @@ Deno.serve(withCors(async (req) => {
   let convId: string | null = null;
   let atts: ReturnType<typeof parseAttachments> = [];
   let codeMode = false;
+  let uiLang: string | null = null; // язык интерфейса приложения (новые версии шлют его сами)
   let workspace: Workspace | null = null;
   try {
     const body = await req.json();
@@ -299,6 +300,7 @@ Deno.serve(withCors(async (req) => {
     if (typeof body.conversation_id === "string" && UUID_RE.test(body.conversation_id)) convId = body.conversation_id;
     atts = parseAttachments(body.attachments, userId);
     codeMode = body.mode === "code";
+    if (typeof body.lang === "string" && /^(en|ru|ar|hi)$/.test(body.lang)) uiLang = body.lang;
     if (codeMode) workspace = parseWorkspace(body.workspace);
   } catch { /* пусто */ }
   // Большое тело разрешено только Kimaro Коду (файлы проекта)
@@ -385,6 +387,8 @@ Deno.serve(withCors(async (req) => {
   const searches: any[] = []; // результаты поиска — из них фоном пополняем общую базу знаний
   try {
     // Модель по тарифу (models.ts): выбор юзера, если тариф его разрешает, иначе самая выгодная
+    // Язык приложения поменялся — запоминаем в профиле (по нему же звонок и подсказки)
+    if (uiLang && uiLang !== profile.lang) admin.from("profiles").update({ lang: uiLang }).eq("id", userId).then(() => {}, () => {});
     const pick = pickModel(plan, profile.model_pref);
     const fallbackModel = claudeFallback(plan);
     const model = pick.via === "claude" ? pick.id : fallbackModel;
@@ -405,8 +409,9 @@ Deno.serve(withCors(async (req) => {
     const flutter = onPlugs.has("flutter"), car = onPlugs.has("car");
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
-    const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (car ? CAR_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
+    const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: uiLang ?? profile.lang, facts: profile.facts }) + toolsPrompt() +
+      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (car ? CAR_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known) +
+      langDirective(replyLang(text, uiLang ?? profile.lang));
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;

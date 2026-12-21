@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -323,6 +324,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final res = await supa.functions.invoke('chat', body: {
         'message': text,
         'conversation_id': convAtSend,
+        'lang': appLang.value,
         if (sentAtts.isNotEmpty) 'attachments': [for (final a in sentAtts) {'path': a.path, 'name': a.name}],
       }).timeout(const Duration(seconds: 240)); // документы через скиллы собираются до ~2 минут
       final data = res.data as Map<String, dynamic>;
@@ -429,9 +431,23 @@ class _ChatScreenState extends State<ChatScreen> {
           ..body = jsonEncode({'text': text, 'stream': true});
         final res = await client.send(req).timeout(const Duration(seconds: 30));
         if (res.statusCode != 200 || !(res.headers['content-type'] ?? '').contains('octet-stream')) throw 'tts ${res.statusCode}';
-        await for (final b in res.stream) {
+        // Сеть режет поток где попало. PCM16 = 2 байта на отсчёт: кусок нечётной длины сдвигал
+        // все следующие отсчёты на байт — вместо голоса шёл треск. Лишний байт переносим в следующий кусок.
+        int? odd;
+        await for (final raw in res.stream) {
           if (ctrl.isClosed) break;
-          ctrl.add(b is Uint8List ? b : Uint8List.fromList(b));
+          var b = raw is Uint8List ? raw : Uint8List.fromList(raw);
+          if (odd != null) {
+            b = Uint8List(b.length + 1)
+              ..[0] = odd
+              ..setRange(1, b.length + 1, b);
+            odd = null;
+          }
+          if (b.length.isOdd) {
+            odd = b.last;
+            b = Uint8List.sublistView(b, 0, b.length - 1);
+          }
+          if (b.isNotEmpty) ctrl.add(b);
         }
       } catch (e) {
         if (!ctrl.isClosed) ctrl.addError(e);
@@ -451,9 +467,20 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {
       return null;
     }
-    final first = it.current;
+    // Запас ~0,4 с перед стартом: если сеть притормозит, звук не заикается
+    final head = BytesBuilder(copy: false)..add(it.current);
+    var more = true;
+    try {
+      while (head.length < 24000 * 2 * 0.4 && (more = await it.moveNext().timeout(const Duration(seconds: 8)))) {
+        head.add(it.current);
+      }
+    } catch (_) {
+      more = false;
+    }
+    final first = head.takeBytes();
     Stream<Uint8List> all() async* {
       yield first;
+      if (!more) return;
       try {
         while (await it.moveNext()) {
           yield it.current;

@@ -37,7 +37,8 @@ class LiveAudio {
     if (_starving) {
       _starving = false;
       onStart?.call();
-      // запас в 200 мс, чтобы звук не заикался, пока ждём следующий колбэк
+      // запас в 300 мс, чтобы звук не заикался, пока ждём следующий колбэк
+      _feedNext();
       _feedNext();
       _feedNext();
     }
