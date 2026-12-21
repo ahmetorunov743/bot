@@ -41,7 +41,7 @@ update profiles set is_premium = true where id = '<uuid юзера>';
 
 ## Веб-версия (GitHub Pages)
 
-https://ahmetorunov743.github.io/bot/ — собирается и выкладывается автоматически при пуше в `main`
+https://kimaro.io/ (запасной адрес — https://ahmetorunov743.github.io/bot/) — собирается и выкладывается автоматически при пуше в `main`
 (`.github/workflows/pages.yml` → ветка `gh-pages`). В вебе только публичный anon-ключ Supabase.
-Edge-функции пускают по CORS только `https://ahmetorunov743.github.io` (доп. домены — секрет `ALLOWED_ORIGINS`).
+Edge-функции пускают по CORS `https://kimaro.io` и `https://ahmetorunov743.github.io` (доп. домены — секрет `ALLOWED_ORIGINS`).
 Голосовой звонок в вебе пока скрыт (нужен плеер на Web Audio).

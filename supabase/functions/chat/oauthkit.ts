@@ -30,7 +30,7 @@ export const PROVIDERS: Record<Provider, Conf> = {
 export const isProvider = (p: unknown): p is Provider => p === "figma" || p === "spotify";
 export const configured = (p: Provider) => Boolean(PROVIDERS[p].id && PROVIDERS[p].secret);
 export const REDIRECT = Deno.env.get("CONNECT_REDIRECT_URL") ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/connect`;
-export const SITE_URL = (Deno.env.get("SITE_URL") ?? "https://ahmetorunov743.github.io/bot/").replace(/\/?$/, "/");
+export const SITE_URL = (Deno.env.get("SITE_URL") ?? "https://kimaro.io/").replace(/\/?$/, "/");
 const SECRET = Deno.env.get("PLUGIN_SECRET_KEY") ?? Deno.env.get("GITHUB_TOKEN_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
 const enc = new TextEncoder();

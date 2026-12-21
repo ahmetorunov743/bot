@@ -13,7 +13,7 @@ const json = (body: unknown, status = 200) =>
 const fail = (error: string, status = 400) => json({ error }, status);
 
 const ALLOWED_ORIGINS = new Set(
-  ["https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
+  ["https://kimaro.io", "https://www.kimaro.io", "https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
     .map((s) => s.trim()).filter(Boolean),
 );
 function withCors(handler: (req: Request) => Promise<Response>) {

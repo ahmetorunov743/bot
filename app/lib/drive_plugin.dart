@@ -9,7 +9,7 @@ import 'info_button.dart';
 import 'main.dart';
 import 'theme.dart';
 
-const _site = 'https://ahmetorunov743.github.io/bot/';
+const _site = 'https://kimaro.io/';
 
 Future<Map<String, dynamic>> _drive(String action, [Map<String, dynamic> extra = const {}]) async {
   try {

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Kimaro · Google Диск</title>
+<style>
+  :root{--bg:#000;--fg:#eee;--muted:#999;--accent:#ff7a00}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;padding:16px;box-sizing:border-box}
+  .box{max-width:420px;text-align:center}
+  h1{font-size:22px;margin:0 0 8px}
+  p{color:var(--muted);margin:0 0 18px}
+  button{background:var(--accent);color:#000;border:0;border-radius:999px;padding:12px 22px;font:600 16px system-ui;cursor:pointer}
+</style></head>
+<body><div class="box">
+  <h1 id="h">Google Диск</h1>
+  <p id="m">Загружаю…</p>
+  <button id="b" hidden>Выбрать файлы</button>
+</div>
+<script>
+// Окно выбора файлов для Kimaro (Google Picker). Kimaro получит доступ только к выбранным файлам.
+(function () {
+  var FN = 'https://sxgicmerscqclddkvtpd.supabase.co/functions/v1/drive';
+  var t = (location.hash.match(/[#&]t=([\w.\-]+)/) || [])[1];
+  history.replaceState(null, '', location.pathname); // билет не остаётся в адресной строке и истории
+  var h = document.getElementById('h'), m = document.getElementById('m'), b = document.getElementById('b');
+  function say(title, text) { h.textContent = title; m.textContent = text; }
+  if (!t) return say('Ссылка устарела', 'Открой выбор файлов из Kimaro ещё раз.');
+  var cfg;
+  fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'picker', ticket: t }) })
+    .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.reply || 'Не получилось'); return d; }); })
+    .then(function (d) {
+      cfg = d;
+      var s = document.createElement('script');
+      s.src = 'https://apis.google.com/js/api.js';
+      s.onload = function () { gapi.load('picker', { callback: ready }); };
+      s.onerror = function () { say('Ошибка', 'Не загрузился Google. Проверь интернет.'); };
+      document.head.appendChild(s);
+    })
+    .catch(function (e) { say('Не получилось', e.message); });
+  function ready() {
+    say('Google Диск', cfg.company ? 'Выбери файлы компании (клиенты, сотрудники). Их увидит Kimaro у сотрудников с доступом. Остальное не увидит.' : 'Выбери файлы и папки, с которыми будет работать Kimaro. Остальное он не увидит.');
+    b.hidden = false;
+    b.onclick = show;
+    show();
+  }
+  function show() {
+    var view = new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true).setSelectFolderEnabled(true);
+    new google.picker.PickerBuilder()
+      .addView(view)
+      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setOAuthToken(cfg.token)
+      .setDeveloperKey(cfg.api_key)
+      .setAppId(cfg.app_id)
+      .setLocale(navigator.language || 'ru')
+      .setCallback(function (r) {
+        if (r.action === google.picker.Action.PICKED) {
+          b.textContent = 'Выбрать ещё';
+          if (!cfg.company) return say('Готово ✅', 'Выбрано: ' + r.docs.length + '. Возвращайся в Kimaro — он уже видит эти файлы.');
+          say('Сохраняю…', '');
+          fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'picked', ticket: t, ids: r.docs.map(function (d) { return d.id; }) }) })
+            .then(function (x) { return x.json().then(function (d) { if (!x.ok) throw new Error('Ссылка устарела. Открой выбор файлов из Kimaro ещё раз.'); return d; }); })
+            .then(function (d) { say('Готово ✅', 'Добавлено в файлы компании: ' + d.added + ' (всего ' + d.total + '). Папки не добавляются — выбирай сами файлы.'); })
+            .catch(function (e) { say('Не получилось', e.message); });
+        }
+      })
+      .build().setVisible(true);
+  }
+})();
+</script></body></html>

@@ -32,7 +32,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   static final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
   // Сюда ведут письма (подтверждение почты, сброс пароля) — и с сайта, и из APK, а не на localhost
-  static const _redirect = 'https://ahmetorunov743.github.io/bot/';
+  static const _redirect = 'https://kimaro.io/';
   // Куда соцсеть вернёт в приложение на телефоне (этот адрес ловит AndroidManifest)
   static const _appRedirect = 'com.orvena.kimaro://login-callback/';
 

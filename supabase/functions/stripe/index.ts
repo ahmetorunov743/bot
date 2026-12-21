@@ -9,7 +9,7 @@ import { applyPlan } from "./play.ts";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const KEY = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
 const WH_SECRET = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
-const SITE = (Deno.env.get("SITE_URL") ?? "https://ahmetorunov743.github.io/bot/").replace(/\/?$/, "/");
+const SITE = (Deno.env.get("SITE_URL") ?? "https://kimaro.io/").replace(/\/?$/, "/");
 
 const cents = (name: string, def: number) => {
   const v = Number(Deno.env.get(name) ?? "");
@@ -29,7 +29,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const ALLOWED_ORIGINS = new Set(
-  ["https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
+  ["https://kimaro.io", "https://www.kimaro.io", "https://ahmetorunov743.github.io", ...(Deno.env.get("ALLOWED_ORIGINS") ?? "").split(",")]
     .map((s) => s.trim()).filter(Boolean),
 );
 function cors(req: Request): Record<string, string> {

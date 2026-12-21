@@ -9,7 +9,7 @@ export const PICKER_KEY = Deno.env.get("GOOGLE_PICKER_API_KEY") ?? "";
 export const PICKER_APP_ID = Deno.env.get("GOOGLE_PROJECT_NUMBER") ?? "";
 export const DRIVE_CONFIGURED = Boolean(G_CLIENT_ID && G_SECRET);
 export const DRIVE_REDIRECT = Deno.env.get("DRIVE_REDIRECT_URL") ?? `${Deno.env.get("SUPABASE_URL")}/functions/v1/drive`;
-export const SITE_URL = (Deno.env.get("SITE_URL") ?? "https://ahmetorunov743.github.io/bot/").replace(/\/?$/, "/");
+export const SITE_URL = (Deno.env.get("SITE_URL") ?? "https://kimaro.io/").replace(/\/?$/, "/");
 const SCOPE = "https://www.googleapis.com/auth/drive.file openid email";
 const SECRET = Deno.env.get("DRIVE_SECRET_KEY") ?? Deno.env.get("GITHUB_TOKEN_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 

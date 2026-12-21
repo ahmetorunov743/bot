@@ -57,7 +57,7 @@ export async function askOpenRouter(key: string, system: string, messages: Msg[]
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${OR_KEY}`,
-      "HTTP-Referer": "https://ahmetorunov743.github.io/bot/",
+      "HTTP-Referer": "https://kimaro.io/",
       "X-Title": "Kimaro",
     },
     signal: AbortSignal.timeout(90_000),
