@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'billing.dart';
+import 'drive_plugin.dart';
 import 'email_plugin.dart';
 import 'info_button.dart';
 import 'main.dart';
@@ -188,8 +189,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                   ],
                 ),
                 IosSection(header: tr('Работа'), children: [
-                  _soon(k, Icons.add_to_drive, const Color(0xFF1FA463), tr('Google Диск'),
-                      tr('Kimaro работает с файлами, которые ты сам выберешь на Google Диске: читает, ищет и создаёт документы.')),
+                  DrivePluginTile(pro: _pro),
                 ]),
                 IosSection(header: tr('Дизайн'), children: [
                   _soon(k, Icons.design_services, const Color(0xFFA259FF), 'Figma',

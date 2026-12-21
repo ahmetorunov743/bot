@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'business_screen.dart';
+import 'drive_plugin.dart';
 import 'i18n.dart';
 import 'info_button.dart';
 import 'local_folder.dart';
@@ -207,11 +208,7 @@ class _DataPageState extends State<DataPage> {
                     ),
                   if (d['data_source'] == 'local') ..._folderSection(c, d['host_online'] == true),
                   if (d['data_source'] == 'drive')
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(tr('Подключение Google Диска появится вместе с плагином «Google Диск». Пока бот работает с файлами, которые присылают в чат.'),
-                          style: TextStyle(color: c.muted)),
-                    ),
+                    const CompanyDriveSection(),
                 ]),
     );
   }

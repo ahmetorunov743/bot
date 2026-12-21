@@ -150,6 +150,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _finishGithub() async {
     if (!kIsWeb) return;
     final q = Uri.base.queryParameters;
+    final dr = q['drive'];
+    if (dr != null) {
+      cleanBrowserUrl();
+      _snack(dr == 'ok' ? tr('Google Диск подключён ✅ Теперь выбери файлы: Плагины → Google Диск.') : tr('Не получилось подключить Google Диск'));
+      return;
+    }
     final code = q['ghcode'], state = q['ghstate'];
     if (code == null || state == null) return;
     cleanBrowserUrl();

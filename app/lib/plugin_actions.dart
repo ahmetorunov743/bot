@@ -124,7 +124,7 @@ class _ConfirmCardState extends State<ConfirmCard> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Icon(row['plugin'] == 'email' ? Icons.mail_rounded : Icons.code_rounded, size: 18, color: statusColor(st)),
+          Icon(row['plugin'] == 'email' ? Icons.mail_rounded : row['plugin'] == 'drive' ? Icons.add_to_drive : Icons.code_rounded, size: 18, color: statusColor(st)),
           const SizedBox(width: 6),
           Expanded(child: Text(tr('Kimaro хочет выполнить действие'), style: const TextStyle(fontWeight: FontWeight.w700))),
         ]),
@@ -203,7 +203,7 @@ class _ActionsJournalScreenState extends State<ActionsJournalScreen> {
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
-                        child: Text(tr('Здесь будет всё, что ты разрешил Kimaro сделать в GitHub и почте — с датой и временем.'),
+                        child: Text(tr('Здесь будет всё, что ты разрешил Kimaro сделать в GitHub, почте и на Google Диске — с датой и временем.'),
                             textAlign: TextAlign.center, style: TextStyle(color: k.muted)),
                       ),
                     )
@@ -221,7 +221,7 @@ class _ActionsJournalScreenState extends State<ActionsJournalScreen> {
                             decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(14)),
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Row(children: [
-                                Text(r['plugin'] == 'email' ? tr('Почта') : 'GitHub', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                Text(r['plugin'] == 'email' ? tr('Почта') : r['plugin'] == 'drive' ? tr('Google Диск') : 'GitHub', style: const TextStyle(fontWeight: FontWeight.w700)),
                                 const Spacer(),
                                 Text(statusText(st), style: TextStyle(color: statusColor(st), fontSize: 12, fontWeight: FontWeight.w600)),
                               ]),
