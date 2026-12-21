@@ -4,13 +4,18 @@ import type { Plan } from "./plans.ts";
 
 export type ModelOpt = { key: string; via: "claude" | "or"; id: string };
 
+// Нет ключа Anthropic — Claude идёт через OpenRouter (тот же Claude, оплата с баланса OpenRouter)
+const HAS_CLAUDE_KEY = Boolean(Deno.env.get("ANTHROPIC_API_KEY"));
+const claude = (key: string, id: string, orId: string): ModelOpt =>
+  HAS_CLAUDE_KEY ? { key, via: "claude", id } : { key, via: "or", id: orId };
+
 export const MODELS: Record<string, ModelOpt> = {
   nemo: { key: "nemo", via: "or", id: "mistralai/mistral-nemo" },
   mini: { key: "mini", via: "or", id: "openai/gpt-4o-mini" },
   nemotron: { key: "nemotron", via: "or", id: "nvidia/nemotron-3-ultra-550b-a55b" },
   nova: { key: "nova", via: "or", id: "amazon/nova-2-lite-v1" },
-  sonnet: { key: "sonnet", via: "claude", id: "claude-sonnet-5-5" },
-  opus: { key: "opus", via: "claude", id: "claude-opus-5-5" },
+  sonnet: claude("sonnet", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"),
+  opus: claude("opus", "claude-opus-5-5", "anthropic/claude-opus-5.5"),
 };
 
 /** Что доступно тарифу; первая — по умолчанию (самая выгодная) */
