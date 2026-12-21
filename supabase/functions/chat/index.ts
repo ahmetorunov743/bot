@@ -4,6 +4,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { stage as stageGh } from "./ghwrite.ts";
+import { getToken as getPlugToken } from "./oauthkit.ts";
+import { FIGMA_PROMPT, figmaTool, FLUTTER_PROMPT, flutterTool, parsePlugCall, SPOTIFY_PROMPT, SPOTIFY_WRITE, spotifyTool, stageSpotify } from "./plugapis.ts";
 import { DRIVE_TOOLS_PROMPT, getDriveToken, parseDriveCall, runDriveRead, stageCreate } from "./gdrive.ts";
 import { EMAIL_TOOLS_PROMPT, loadAccount as loadMail, parseEmailCall, runEmailRead, stageSend } from "./mail.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
@@ -394,10 +396,15 @@ Deno.serve(withCors(async (req) => {
     const ghToken = tierOf(plan) === "pro" ? await getUserToken(admin, userId).catch(() => null) : null;
     const mail = tierOf(plan) === "pro" ? await loadMail(admin, userId).catch(() => null) : null;
     const drive = tierOf(plan) === "pro" ? await getDriveToken(admin, userId).catch(() => null) : null;
+    const figma = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "figma").catch(() => null) : null;
+    const spotify = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "spotify").catch(() => null) : null;
+    const flutter = tierOf(plan) === "pro"
+      ? Boolean((await admin.from("user_plugins").select("enabled").eq("user_id", userId).eq("plugin", "flutter").maybeSingle()).data?.enabled)
+      : false;
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
+      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -429,11 +436,26 @@ Deno.serve(withCors(async (req) => {
       const gh = ghToken ? parseToolCall(reply) : null;
       const em = !gh && mail ? parseEmailCall(reply) : null;
       const dr = !gh && !em && drive ? parseDriveCall(reply) : null;
-      const bi = gh || em || dr ? null : parseBuiltinCall(reply);
-      if (!gh && !em && !dr && !bi) break;
+      const pc0 = !gh && !em && !dr ? parsePlugCall(reply) : null;
+      const pc = pc0 && ((pc0.plugin === "figma" && figma) || (pc0.plugin === "spotify" && spotify) || (pc0.plugin === "flutter" && flutter)) ? pc0 : null;
+      const bi = gh || em || dr || pc ? null : parseBuiltinCall(reply);
+      if (!gh && !em && !dr && !pc && !bi) break;
       let result: string;
       try {
-        if (dr && dr.name === "create") {
+        if (pc && pc.plugin === "spotify" && SPOTIFY_WRITE.has(pc.name)) {
+          // Изменение плейлистов: только готовим, выполнится после «да»
+          const st = stageSpotify(pc.name, pc.args);
+          const { data: a, error: e } = await admin.from("plugin_actions")
+            .insert({ user_id: userId, plugin: "spotify", kind: st.kind, summary: st.summary, payload: st.payload, conversation_id: conv?.id ?? null })
+            .select("id").single();
+          if (e || !a) throw new Error("не смог подготовить действие");
+          pending.push(a.id);
+          result = `Действие подготовлено и ЖДЁТ подтверждения пользователя (карточка «Да» / «Нет»). Ещё НЕ выполнено.\n${st.summary}`;
+        } else if (pc) {
+          result = pc.plugin === "figma" ? await figmaTool(figma!, pc.name, pc.args)
+            : pc.plugin === "spotify" ? await spotifyTool(spotify!, pc.name, pc.args)
+            : await flutterTool(pc.name, pc.args);
+        } else if (dr && dr.name === "create") {
           // Новый файл на Диске: только готовим, создастся после «да»
           const st = stageCreate(dr.args);
           const { data: a, error: e } = await admin.from("plugin_actions")
@@ -470,7 +492,7 @@ Deno.serve(withCors(async (req) => {
       } catch (e) {
         result = `ошибка: ${(e as Error).message.slice(0, 200)}`;
       }
-      const src = gh ? `GitHub ${gh.name}` : em ? `почты (${em.name})` : dr ? `Google Диска (${dr.name})` : bi!.name === "web_search" ? "поиска в интернете" : `инструмента ${bi!.name}`;
+      const src = gh ? `GitHub ${gh.name}` : em ? `почты (${em.name})` : dr ? `Google Диска (${dr.name})` : pc ? `${pc.plugin} (${pc.name})` : bi!.name === "web_search" ? "поиска в интернете" : `инструмента ${bi!.name}`;
       convo.push({ role: "assistant", content: reply });
       convo.push({
         role: "user",
@@ -479,8 +501,8 @@ Deno.serve(withCors(async (req) => {
       reply = await brain();
     }
     // Если модель так и не ответила текстом — не показываем служебную строку
-    if (reply && (parseToolCall(reply) || parseEmailCall(reply) || parseDriveCall(reply) || parseBuiltinCall(reply))) {
-      reply = reply.replace(/<<(tool|github|email|drive)[\s\S]*?>>/g, "").trim() ||
+    if (reply && (parseToolCall(reply) || parseEmailCall(reply) || parseDriveCall(reply) || parsePlugCall(reply) || parseBuiltinCall(reply))) {
+      reply = reply.replace(/<<(tool|github|email|drive|figma|spotify|flutter)[\s\S]*?>>/g, "").trim() ||
         canned("lost", profile.lang);
     }
   } catch (e) {

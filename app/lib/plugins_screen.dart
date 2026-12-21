@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'billing.dart';
 import 'drive_plugin.dart';
+import 'oauth_plugins.dart';
 import 'email_plugin.dart';
 import 'info_button.dart';
 import 'main.dart';
@@ -178,11 +179,10 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                   ),
                 IosSection(
                   header: tr('Закреплённые'),
-                  footer: tr('Перед любым изменением в GitHub и отправкой письма Kimaro показывает, что именно сделает, и ждёт твоего «да».'),
+                  footer: tr('Перед изменением в GitHub, отправкой письма, новым файлом на Диске или плейлистом Kimaro показывает, что именно сделает, и ждёт твоего «да».'),
                   children: [
                     _github(k),
-                    _soon(k, Icons.flutter_dash, const Color(0xFF02569B), 'Flutter',
-                        tr('Помощник по разработке приложений на Flutter: разбирает ошибки, подсказывает пакеты, пишет экраны и логику.')),
+                    FlutterPluginTile(pro: _pro),
                     EmailPluginTile(pro: _pro),
                     _soon(k, Icons.directions_car_filled, const Color(0xFF34C759), tr('Диагностика машин'),
                         tr('Разбор кодов ошибок и симптомов машины или мотоцикла. На Android можно подключить Bluetooth-адаптер OBD2 (ELM327): прочитать и сбросить ошибки, смотреть датчики.')),
@@ -192,12 +192,22 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                   DrivePluginTile(pro: _pro),
                 ]),
                 IosSection(header: tr('Дизайн'), children: [
-                  _soon(k, Icons.design_services, const Color(0xFFA259FF), 'Figma',
-                      tr('Kimaro смотрит твои макеты в Figma: структуру, цвета, тексты — и помогает перенести дизайн в код.')),
+                  OAuthPluginTile(
+                      plugin: 'figma',
+                      title: 'Figma',
+                      icon: Icons.design_services,
+                      color: const Color(0xFFA259FF),
+                      pro: _pro,
+                      info: tr('Kimaro смотрит твои макеты в Figma: структуру, цвета, тексты — и помогает перенести дизайн в код. Только чтение: в Figma он ничего не меняет.')),
                 ]),
                 IosSection(header: tr('Музыка'), children: [
-                  _soon(k, Icons.music_note_rounded, const Color(0xFF1DB954), 'Spotify',
-                      tr('Плейлисты, поиск музыки и управление воспроизведением. Управлять плеером можно только с Spotify Premium. Музыку Kimaro не скачивает.')),
+                  OAuthPluginTile(
+                      plugin: 'spotify',
+                      title: 'Spotify',
+                      icon: Icons.music_note_rounded,
+                      color: const Color(0xFF1DB954),
+                      pro: _pro,
+                      info: tr('Плейлисты, поиск музыки и управление воспроизведением. Управлять плеером можно только с Spotify Premium. Новый плейлист или изменения — только после твоего «да». Музыку Kimaro не скачивает.')),
                 ]),
                 IosSection(children: [
                   IosTile(

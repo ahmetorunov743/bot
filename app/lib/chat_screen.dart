@@ -150,6 +150,14 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _finishGithub() async {
     if (!kIsWeb) return;
     final q = Uri.base.queryParameters;
+    for (final (key, name) in [('figma', 'Figma'), ('spotify', 'Spotify')]) {
+      final v = q[key];
+      if (v != null) {
+        cleanBrowserUrl();
+        _snack(v == 'ok' ? tr('{0} подключён ✅', [name]) : tr('Не получилось подключить {0}', [name]));
+        return;
+      }
+    }
     final dr = q['drive'];
     if (dr != null) {
       cleanBrowserUrl();

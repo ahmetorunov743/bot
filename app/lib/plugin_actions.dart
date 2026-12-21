@@ -8,10 +8,25 @@ import 'theme.dart';
 
 /// Подтвердить или отклонить действие на сервере. Возвращает (статус, результат).
 Future<(String, String?)> decideAction(String id, {required bool yes, String plugin = 'github'}) async {
-  final r = await supa.functions.invoke(plugin, body: {'action': 'confirm', 'id': id, 'yes': yes});
+  // Spotify подтверждается через функцию connect
+  final fn = plugin == 'spotify' ? 'connect' : plugin;
+  final r = await supa.functions.invoke(fn, body: {'action': 'confirm', 'id': id, 'yes': yes});
   final d = (r.data as Map?) ?? const {};
   return ((d['status'] ?? 'failed').toString(), d['result']?.toString());
 }
+
+IconData pluginIcon(Object? p) => switch (p) {
+      'email' => Icons.mail_rounded,
+      'drive' => Icons.add_to_drive,
+      'spotify' => Icons.music_note_rounded,
+      _ => Icons.code_rounded,
+    };
+String pluginLabel(Object? p) => switch (p) {
+      'email' => tr('Почта'),
+      'drive' => tr('Google Диск'),
+      'spotify' => 'Spotify',
+      _ => 'GitHub',
+    };
 
 /// Ждёт ли подтверждения действие из последнего ответа бота (для набранного «да»)
 Future<Map<String, dynamic>?> loadAction(String id) async {
@@ -124,7 +139,7 @@ class _ConfirmCardState extends State<ConfirmCard> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Icon(row['plugin'] == 'email' ? Icons.mail_rounded : row['plugin'] == 'drive' ? Icons.add_to_drive : Icons.code_rounded, size: 18, color: statusColor(st)),
+          Icon(pluginIcon(row['plugin']), size: 18, color: statusColor(st)),
           const SizedBox(width: 6),
           Expanded(child: Text(tr('Kimaro хочет выполнить действие'), style: const TextStyle(fontWeight: FontWeight.w700))),
         ]),
@@ -203,7 +218,7 @@ class _ActionsJournalScreenState extends State<ActionsJournalScreen> {
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
-                        child: Text(tr('Здесь будет всё, что ты разрешил Kimaro сделать в GitHub, почте и на Google Диске — с датой и временем.'),
+                        child: Text(tr('Здесь будет всё, что ты разрешил Kimaro сделать в GitHub, почте, на Google Диске и в Spotify — с датой и временем.'),
                             textAlign: TextAlign.center, style: TextStyle(color: k.muted)),
                       ),
                     )
@@ -221,7 +236,7 @@ class _ActionsJournalScreenState extends State<ActionsJournalScreen> {
                             decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(14)),
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Row(children: [
-                                Text(r['plugin'] == 'email' ? tr('Почта') : r['plugin'] == 'drive' ? tr('Google Диск') : 'GitHub', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                Text(pluginLabel(r['plugin']), style: const TextStyle(fontWeight: FontWeight.w700)),
                                 const Spacer(),
                                 Text(statusText(st), style: TextStyle(color: statusColor(st), fontSize: 12, fontWeight: FontWeight.w600)),
                               ]),
