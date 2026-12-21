@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'billing.dart';
+import 'email_plugin.dart';
 import 'info_button.dart';
 import 'main.dart';
 import 'plugin_actions.dart';
@@ -181,8 +182,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                     _github(k),
                     _soon(k, Icons.flutter_dash, const Color(0xFF02569B), 'Flutter',
                         tr('Помощник по разработке приложений на Flutter: разбирает ошибки, подсказывает пакеты, пишет экраны и логику.')),
-                    _soon(k, Icons.mail_rounded, const Color(0xFFEA4335), tr('Почта'),
-                        tr('Kimaro читает твою почту, находит нужные письма и готовит ответы. Письмо уходит только после твоего «да».')),
+                    EmailPluginTile(pro: _pro),
                     _soon(k, Icons.directions_car_filled, const Color(0xFF34C759), tr('Диагностика машин'),
                         tr('Разбор кодов ошибок и симптомов машины или мотоцикла. На Android можно подключить Bluetooth-адаптер OBD2 (ELM327): прочитать и сбросить ошибки, смотреть датчики.')),
                   ],

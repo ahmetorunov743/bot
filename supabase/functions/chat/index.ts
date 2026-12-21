@@ -4,6 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { stage as stageGh } from "./ghwrite.ts";
+import { EMAIL_TOOLS_PROMPT, loadAccount as loadMail, parseEmailCall, runEmailRead, stageSend } from "./mail.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
 import { bizPrompt, guard, loadBiz } from "./business.ts";
 import { CODE_REPLY_TOKENS, codePrompt, parseWorkspace, type Workspace } from "./code.ts";
@@ -390,10 +391,11 @@ Deno.serve(withCors(async (req) => {
     const maxReply = codeMode ? CODE_REPLY_TOKENS : paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     // Плагины (GitHub) — с Pro и в Бизнесе
     const ghToken = tierOf(plan) === "pro" ? await getUserToken(admin, userId).catch(() => null) : null;
+    const mail = tierOf(plan) === "pro" ? await loadMail(admin, userId).catch(() => null) : null;
     const known = await factsFor(admin, text).catch(() => "");
     biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
+      (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known);
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -423,11 +425,23 @@ Deno.serve(withCors(async (req) => {
     const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.micro += t, images, docs, searches, biz };
     for (let i = 0; reply && i < MAX_TOOL_CALLS; i++) {
       const gh = ghToken ? parseToolCall(reply) : null;
-      const bi = gh ? null : parseBuiltinCall(reply);
-      if (!gh && !bi) break;
+      const em = !gh && mail ? parseEmailCall(reply) : null;
+      const bi = gh || em ? null : parseBuiltinCall(reply);
+      if (!gh && !em && !bi) break;
       let result: string;
       try {
-        if (gh && GH_WRITE.has(gh.name)) {
+        if (em && em.name === "send") {
+          // Письмо: только готовим, уйдёт после «да» пользователя
+          const st = stageSend(em.args);
+          const { data: a, error: e } = await admin.from("plugin_actions")
+            .insert({ user_id: userId, plugin: "email", kind: "send", summary: st.summary, payload: st.payload, conversation_id: conv?.id ?? null })
+            .select("id").single();
+          if (e || !a) throw new Error("не смог подготовить письмо");
+          pending.push(a.id);
+          result = `Письмо подготовлено и ЖДЁТ подтверждения пользователя (карточка с кнопками «Да» / «Нет»). Ещё НЕ отправлено.\n${st.summary}`;
+        } else if (em) {
+          result = await runEmailRead(mail!, em.name, em.args);
+        } else if (gh && GH_WRITE.has(gh.name)) {
           // Меняющее действие: только готовим и ждём «да» пользователя
           const st = stageGh(gh.name, gh.args);
           const { data: a, error: e } = await admin.from("plugin_actions")
@@ -442,7 +456,7 @@ Deno.serve(withCors(async (req) => {
       } catch (e) {
         result = `ошибка: ${(e as Error).message.slice(0, 200)}`;
       }
-      const src = gh ? `GitHub ${gh.name}` : bi!.name === "web_search" ? "поиска в интернете" : `инструмента ${bi!.name}`;
+      const src = gh ? `GitHub ${gh.name}` : em ? `почты (${em.name})` : bi!.name === "web_search" ? "поиска в интернете" : `инструмента ${bi!.name}`;
       convo.push({ role: "assistant", content: reply });
       convo.push({
         role: "user",
@@ -451,8 +465,8 @@ Deno.serve(withCors(async (req) => {
       reply = await brain();
     }
     // Если модель так и не ответила текстом — не показываем служебную строку
-    if (reply && (parseToolCall(reply) || parseBuiltinCall(reply))) {
-      reply = reply.replace(/<<(tool|github)[\s\S]*?>>/g, "").trim() ||
+    if (reply && (parseToolCall(reply) || parseEmailCall(reply) || parseBuiltinCall(reply))) {
+      reply = reply.replace(/<<(tool|github|email)[\s\S]*?>>/g, "").trim() ||
         canned("lost", profile.lang);
     }
   } catch (e) {
