@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { type Member, presence, type Role, workAction } from "./work.ts";
 import { moneyAction } from "./money.ts";
+import { dataAction } from "./data.ts";
 
 // Бизнес (этап 4): компания, отделы, роли, приглашения, живая панель.
 // Таблицы закрыты от приложения (RLS без политик), всё идёт через эту функцию — она сама проверяет роль.
@@ -88,7 +89,7 @@ async function names(ids: string[]): Promise<Record<string, string>> {
 
 Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return fail("method", 405);
-  if (Number(req.headers.get("content-length") ?? 0) > 8192) return fail("too_big", 413);
+  if (Number(req.headers.get("content-length") ?? 0) > 40960) return fail("too_big", 413); // ответ папки компании до ~8000 символов
   const jwt = req.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
   const { data: auth, error } = await admin.auth.getUser(jwt);
   if (error || !auth.user) return fail("unauthorized", 401);
@@ -366,7 +367,7 @@ Deno.serve(withCors(async (req) => {
     }
     if (me && company) {
       const ctx = { admin, uid, me, company, b, members: () => membersOf(company.id) };
-      const r = (await workAction(ctx)) ?? (await moneyAction(ctx));
+      const r = (await workAction(ctx)) ?? (await moneyAction(ctx)) ?? (await dataAction(ctx));
       if (r) return r;
     }
     return fail("action");

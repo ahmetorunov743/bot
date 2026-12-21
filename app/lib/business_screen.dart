@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'i18n.dart';
+import 'business_data.dart';
 import 'business_money.dart';
 import 'business_work.dart';
 import 'info_button.dart';
@@ -319,6 +320,16 @@ class _BusinessScreenState extends State<BusinessScreen> {
           title: role == 'member' ? tr('Мои часы и зарплата') : tr('Зарплаты и отчёт за месяц'),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PayrollPage())),
         ),
+        if (role == 'owner' || role == 'ceo')
+          IosTile(
+            icon: Icons.folder_shared,
+            color: const Color(0xFF5856D6),
+            title: tr('Данные компании'),
+            subtitle: company['data_source'] == 'local' ? tr('Локально на компьютере') : tr('Google Диск'),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => DataPage(companyId: company['id'] as String)))
+                .then((_) => _load()),
+          ),
       ]),
       if (role == 'owner') ..._ownerTools(depts),
       BusinessPanel(key: _panelKey, onChanged: _load, owner: role == 'owner', departments: depts, viewerRole: role),

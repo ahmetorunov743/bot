@@ -4,6 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt, FACTS_PROMPT } from "./persona.ts";
 import { getUserToken, GH_TOOLS_PROMPT, parseToolCall, runTool } from "./github.ts";
 import { parseBuiltinCall, runBuiltin, toolsPrompt, type ToolCtx } from "./tools.ts";
+import { bizPrompt, guard, loadBiz } from "./business.ts";
 import { askOpenRouter, OR_KEY } from "./openrouter.ts";
 import { claudeFallback, pickModel } from "./models.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
@@ -357,6 +358,7 @@ Deno.serve(withCors(async (req) => {
 
   // 5. Ответ кореша
   let reply: string | null = null;
+  let biz: Awaited<ReturnType<typeof loadBiz>> = null;
   const meter = noMeter();
   const images: string[] = []; // нарисованные картинки (пути в Storage)
   const docs: { path: string; name: string }[] = []; // готовые документы (Word/Excel/PowerPoint/PDF)
@@ -373,8 +375,9 @@ Deno.serve(withCors(async (req) => {
     const maxReply = paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     const ghToken = await getUserToken(admin, userId).catch(() => null);
     const known = await factsFor(admin, text).catch(() => "");
+    biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: profile.lang, facts: profile.facts }) + toolsPrompt() +
-      (ghToken ? GH_TOOLS_PROMPT : "") + known;
+      (ghToken ? GH_TOOLS_PROMPT : "") + (biz ? bizPrompt(biz) : "") + known;
     // Вложения: текст/Word/видео — в само сообщение, фото и PDF — блоками для Claude
     const asked = text || "Глянь, что я прислал.";
     let userContent: string | Block[] = asked;
@@ -401,7 +404,7 @@ Deno.serve(withCors(async (req) => {
     };
     reply = await brain();
     // Модель может вызвать инструменты: GitHub (только чтение), поиск, калькулятор, рисование
-    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.micro += t, images, docs, searches };
+    const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.micro += t, images, docs, searches, biz };
     for (let i = 0; reply && i < MAX_TOOL_CALLS; i++) {
       const gh = ghToken ? parseToolCall(reply) : null;
       const bi = gh ? null : parseBuiltinCall(reply);
@@ -434,6 +437,8 @@ Deno.serve(withCors(async (req) => {
     return json({ error: "ai", reply: "Бля, брат, связь барахлит. Повтори через минутку." }, 502);
   }
   if (!reply) reply = canned("refuse", profile.lang);
+  // Бизнес: защита данных компании (Amazon Bedrock Guardrails) поверх ответа
+  if (biz) reply = await guard(reply, (t) => meter.micro += t);
   // Картинки — служебной строкой, приложение покажет их под ответом
   if (images.length) reply += "\n\n" + images.map((p) => `[[img:${p}]]`).join("\n");
   if (docs.length) reply += "\n\n" + docs.map((d) => `[[doc:${d.path}|${d.name}]]`).join("\n");

@@ -27,6 +27,7 @@ export type Rules = {
   max_shift_hours: number; // забытая открытая смена считается не больше N часов
   day_min_minutes: number; // с какого времени день считается рабочим (для ставки в день)
   count_open: boolean; // учитывать ли ещё не закрытые смены
+  local_scope: "leads" | "all"; // кто может спрашивать бота про данные в локальной папке
 };
 export const RULE_DEFAULTS: Rules = {
   timezone: "Asia/Dubai",
@@ -38,6 +39,7 @@ export const RULE_DEFAULTS: Rules = {
   max_shift_hours: 12,
   day_min_minutes: 60,
   count_open: true,
+  local_scope: "leads",
 };
 const clampInt = (v: unknown, lo: number, hi: number, def: number) => {
   const n = typeof v === "number" ? Math.round(v) : Number.NaN;
@@ -61,6 +63,7 @@ export function readRules(raw: any): Rules {
     max_shift_hours: clampInt(r.max_shift_hours, 1, 24, RULE_DEFAULTS.max_shift_hours),
     day_min_minutes: clampInt(r.day_min_minutes, 0, 1440, RULE_DEFAULTS.day_min_minutes),
     count_open: typeof r.count_open === "boolean" ? r.count_open : RULE_DEFAULTS.count_open,
+    local_scope: r.local_scope === "all" ? "all" : "leads",
   };
 }
 
@@ -242,7 +245,9 @@ export async function moneyAction(ctx: Ctx): Promise<Response | null> {
     case "rules_save": {
       const ds = await depts(ctx);
       if (!isAccountingLead(me, ds)) return fail("forbidden", 403);
-      const rules = readRules({ ...readRules(company.rules), ...(typeof b.rules === "object" && b.rules ? b.rules : {}) });
+      const cur = readRules(company.rules);
+      // local_scope (доступ к папке компании) меняет только главный — через data_save
+      const rules = readRules({ ...cur, ...(typeof b.rules === "object" && b.rules ? b.rules : {}), local_scope: cur.local_scope });
       await must(admin.from("companies").update({ rules }).eq("id", company.id));
       return json({ ok: true, rules });
     }

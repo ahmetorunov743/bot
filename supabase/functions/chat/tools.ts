@@ -3,6 +3,7 @@
 import { type Feature, type Plan, unitMicro, useFeature } from "./plans.ts";
 import { DOCS_ON, makeDoc } from "./docs.ts";
 import type { Search } from "./knowledge.ts";
+import { type Biz, companyFiles } from "./business.ts";
 
 const TAVILY_KEY = Deno.env.get("TAVILY_API_KEY");
 const GEMINI_KEY = Deno.env.get("GEMINI_API_KEY");
@@ -71,10 +72,15 @@ export type ToolCtx = {
   images: string[]; // пути готовых картинок — сервер сам добавит их в ответ
   docs: { path: string; name: string }[]; // готовые документы (бакет outputs)
   searches: Search[]; // что нашли в интернете — для общей базы знаний
+  biz?: Biz | null; // Kimaro Бизнес: компания пользователя
 };
 
 export async function runBuiltin(ctx: ToolCtx, name: string, a: Record<string, unknown>): Promise<string> {
   switch (name) {
+    case "company_files": {
+      if (!ctx.biz) return "инструмент недоступен";
+      return await companyFiles(ctx.admin, ctx.biz, ctx.userId, String(a.query ?? ""));
+    }
     case "calc": {
       const expr = String(a.expr ?? "").slice(0, 300);
       try {

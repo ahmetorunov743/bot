@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'business_data.dart';
 import 'auth_screen.dart';
 import 'billing.dart';
 import 'chat_screen.dart';
@@ -22,6 +23,8 @@ Future<void> main() async {
   // Сессия сохраняется на устройстве (на вебе — в localStorage) и сама обновляется
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
   runApp(const KoreshApp());
+  CompanyHost.resume(); // сайт: папка компании снова на связи
+
 }
 
 final supa = Supabase.instance.client;
