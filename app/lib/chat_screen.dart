@@ -24,6 +24,7 @@ import 'code_screen.dart';
 import 'obd.dart';
 import 'plugin_actions.dart';
 import 'plugins_screen.dart';
+import 'projects_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'tts_player.dart';
@@ -670,8 +671,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  void _soon(String what) => _snack(tr('{0} — скоро будет 🔜', [what]));
-
   Future<void> _attach() async {
     final room = kMaxAttachments - _atts.length;
     if (room <= 0) {
@@ -797,7 +796,13 @@ class _ChatScreenState extends State<ChatScreen> {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CodeScreen()));
             }),
           ),
-          XmasTile(kind: XmasKind.icicles, child: item(Icons.folder_outlined, tr('Проекты'), () => _soon(tr('Проекты')), badge: tr('скоро'))),
+          XmasTile(
+            kind: XmasKind.icicles,
+            child: item(Icons.folder_outlined, tr('Проекты'), () {
+              _scaffold.currentState?.closeDrawer();
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProjectsScreen()));
+            }),
+          ),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),

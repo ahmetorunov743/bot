@@ -140,7 +140,7 @@ function limit(ctx: ToolCtx, f: Feature): Promise<string | null> {
 }
 
 // ---------- поиск ----------
-async function search(query: string): Promise<{ ok: boolean; text: string; urls: string[] }> {
+export async function search(query: string): Promise<{ ok: boolean; text: string; urls: string[] }> {
   try {
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST",
