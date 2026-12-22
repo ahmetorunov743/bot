@@ -204,6 +204,12 @@ class _GlowPainter extends CustomPainter {
   bool shouldRepaint(_GlowPainter old) => old.t != t || old.dark != dark;
 }
 
+/// Новогоднее оформление шара: включается само и само выключается 22 января.
+bool get festiveNow {
+  final n = DateTime.now();
+  return n.isAfter(DateTime(2026, 12, 1)) && n.isBefore(DateTime(2027, 1, 22));
+}
+
 /// Логотип Кореша: янтарное ядро и кольца, крутятся (как на загрузке сайта).
 class KoreshOrb extends StatefulWidget {
   const KoreshOrb({super.key, this.size = 96, this.bg});
@@ -227,7 +233,8 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
         builder: (_, __) {
           final v = seconds.value / 2.4; // оборотов с момента появления — растёт бесконечно
           final breathe = 0.92 + 0.08 * math.sin(v * 2 * math.pi);
-          return Stack(alignment: Alignment.center, children: [
+          final xmas = festiveNow;
+          return Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
             Transform.rotate(angle: v * 2 * math.pi, child: _ring(s, 3)),
             Transform.rotate(angle: -v * 2 * math.pi * 0.65, child: _ring(s * 0.78, 2, opacity: 0.6)),
             Transform.scale(
@@ -244,8 +251,12 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
                   ),
                   boxShadow: [BoxShadow(color: kAccent.withValues(alpha: 0.55), blurRadius: s * 0.35)],
                 ),
+                // Новогодний шар — Дед Мороз: шапка, борода, щёчки
+                child: xmas ? CustomPaint(painter: _SantaPainter()) : null,
               ),
             ),
+            if (xmas)
+              IgnorePointer(child: CustomPaint(size: Size.square(s), painter: _XmasPainter(seconds.value))),
           ]);
         },
       ),
@@ -294,4 +305,146 @@ class _OrvenaPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+
+/// Лицо Деда Мороза на ядре шара (рисуется в квадрате ядра).
+class _SantaPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.width, cx = c / 2, cy = c / 2;
+    final white = Paint()..color = const Color(0xFFFDFDFD);
+    final shade = Paint()..color = const Color(0xFFDCE3EA);
+    // Щёчки и глазки
+    final cheek = Paint()..color = const Color(0xFFFF6B6B).withValues(alpha: 0.55);
+    canvas.drawCircle(Offset(cx - 0.25 * c, cy + 0.02 * c), 0.08 * c, cheek);
+    canvas.drawCircle(Offset(cx + 0.25 * c, cy + 0.02 * c), 0.08 * c, cheek);
+    final eye = Paint()..color = const Color(0xFF2A1406);
+    canvas.drawCircle(Offset(cx - 0.15 * c, cy - 0.08 * c), 0.035 * c, eye);
+    canvas.drawCircle(Offset(cx + 0.15 * c, cy - 0.08 * c), 0.035 * c, eye);
+    // Борода — пушистое облако снизу
+    for (var i = 0; i <= 8; i++) {
+      final a = math.pi * (0.05 + 0.9 * i / 8);
+      final r = 0.34 * c + (i.isEven ? 0.04 * c : 0);
+      canvas.drawCircle(Offset(cx + math.cos(a) * r, cy + 0.06 * c + math.sin(a) * r * 0.95), 0.13 * c, shade);
+    }
+    for (var i = 0; i <= 8; i++) {
+      final a = math.pi * (0.05 + 0.9 * i / 8);
+      final r = 0.32 * c + (i.isEven ? 0.04 * c : 0);
+      canvas.drawCircle(Offset(cx + math.cos(a) * r, cy + 0.04 * c + math.sin(a) * r * 0.95), 0.12 * c, white);
+    }
+    canvas.drawOval(Rect.fromCenter(center: Offset(cx, cy + 0.28 * c), width: 0.6 * c, height: 0.4 * c), white);
+    // Усы
+    canvas.drawOval(Rect.fromCenter(center: Offset(cx - 0.11 * c, cy + 0.12 * c), width: 0.24 * c, height: 0.12 * c), white);
+    canvas.drawOval(Rect.fromCenter(center: Offset(cx + 0.11 * c, cy + 0.12 * c), width: 0.24 * c, height: 0.12 * c), white);
+    canvas.drawCircle(Offset(cx, cy + 0.06 * c), 0.055 * c, Paint()..color = const Color(0xFFFF8A80));
+
+    // Шапка: красный колпак, свисает вправо
+    canvas.save();
+    canvas.translate(cx, cy - 0.3 * c);
+    canvas.rotate(-0.12);
+    final cap = Path()
+      ..moveTo(-0.5 * c, 0.02 * c)
+      ..cubicTo(-0.42 * c, -0.62 * c, 0.3 * c, -0.82 * c, 0.64 * c, -0.2 * c)
+      ..cubicTo(0.42 * c, -0.4 * c, 0.36 * c, -0.2 * c, 0.5 * c, 0.02 * c)
+      ..close();
+    canvas.drawPath(
+      cap,
+      Paint()
+        ..shader = const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFF4D4D), Color(0xFFC1121F), Color(0xFF7A0A12)])
+            .createShader(Rect.fromLTWH(-0.5 * c, -0.8 * c, 1.2 * c, 0.85 * c)),
+    );
+    // Помпон
+    canvas.drawCircle(Offset(0.65 * c, -0.17 * c), 0.13 * c, shade);
+    canvas.drawCircle(Offset(0.64 * c, -0.185 * c), 0.115 * c, white);
+    // Меховой отворот
+    final brim = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(0, 0.02 * c), width: 1.12 * c, height: 0.22 * c), Radius.circular(0.11 * c));
+    canvas.drawRRect(brim.shift(Offset(0, 0.02 * c)), shade);
+    canvas.drawRRect(brim, white);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Снег на кольцах, мигающая гирлянда и падающие снежинки вокруг шара.
+class _XmasPainter extends CustomPainter {
+  _XmasPainter(this.t);
+  final double t;
+
+  static const _bulbs = [Color(0xFFFF3B3B), Color(0xFF3DDC84), Color(0xFFFFD54F), Color(0xFF4FC3F7), Color(0xFFFF80AB)];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width, ctr = Offset(s / 2, s / 2), R = s / 2;
+
+    // Падающий снег
+    final rnd = math.Random(7);
+    for (var i = 0; i < 26; i++) {
+      final x0 = rnd.nextDouble(), sp = 0.08 + rnd.nextDouble() * 0.1, ph = rnd.nextDouble(), r = 0.008 + rnd.nextDouble() * 0.014;
+      final y = ((ph + t * sp) % 1.0);
+      final x = -0.25 + x0 * 1.5 + 0.03 * math.sin(t * 1.3 + i);
+      final a = math.sin(y * math.pi); // плавно появляется и тает
+      canvas.drawCircle(Offset(x * s, (-0.25 + y * 1.5) * s), r * s, Paint()..color = Colors.white.withValues(alpha: 0.75 * a));
+    }
+
+    // Гирлянда: провод с провисами и мигающие лампочки по кругу
+    const n = 14;
+    final wire = Path();
+    for (var k = 0; k <= 140; k++) {
+      final a = 2 * math.pi * k / 140 - math.pi / 2;
+      final sag = 0.03 * s * math.pow(math.sin(math.pi * ((k * n / 140) % 1.0)), 2);
+      final p = ctr + Offset(math.cos(a), math.sin(a)) * (R + 0.01 * s + sag);
+      k == 0 ? wire.moveTo(p.dx, p.dy) : wire.lineTo(p.dx, p.dy);
+    }
+    canvas.drawPath(wire, Paint()..style = PaintingStyle.stroke..strokeWidth = math.max(1, s * 0.008)..color = const Color(0xFF1B5E20));
+    for (var i = 0; i < n; i++) {
+      final a = 2 * math.pi * (i + 0.5) / n - math.pi / 2;
+      final p = ctr + Offset(math.cos(a), math.sin(a)) * (R + 0.045 * s);
+      final col = _bulbs[i % _bulbs.length];
+      final on = 0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 3.2 + i * 1.7));
+      canvas.drawCircle(p, 0.05 * s, Paint()..color = col.withValues(alpha: 0.35 * on)..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.04 * s));
+      canvas.save();
+      canvas.translate(p.dx, p.dy);
+      canvas.rotate(a + math.pi / 2);
+      canvas.drawRect(Rect.fromCenter(center: Offset(0, -0.03 * s), width: 0.024 * s, height: 0.016 * s), Paint()..color = const Color(0xFF9E9E9E));
+      canvas.drawOval(Rect.fromCenter(center: Offset(0, 0.004 * s), width: 0.042 * s, height: 0.06 * s), Paint()..color = Color.lerp(col.withValues(alpha: 0.5), col, on)!);
+      canvas.restore();
+    }
+
+    // Сугроб на верхушке колец
+    final snow = Path();
+    const a0 = -math.pi * 0.86, a1 = -math.pi * 0.14;
+    for (var k = 0; k <= 60; k++) {
+      final a = a0 + (a1 - a0) * k / 60;
+      final f = math.sin(math.pi * k / 60);
+      final h = (0.012 + 0.045 * f + 0.01 * math.sin(k * 0.55)) * s;
+      final p = ctr + Offset(math.cos(a), math.sin(a)) * (R + h);
+      k == 0 ? snow.moveTo(p.dx, p.dy) : snow.lineTo(p.dx, p.dy);
+    }
+    for (var k = 60; k >= 0; k--) {
+      final a = a0 + (a1 - a0) * k / 60;
+      final p = ctr + Offset(math.cos(a), math.sin(a)) * (R - 0.02 * s);
+      snow.lineTo(p.dx, p.dy);
+    }
+    snow.close();
+    canvas.drawPath(snow.shift(Offset(0, 0.008 * s)), Paint()..color = const Color(0xFFB0BEC5));
+    canvas.drawPath(snow, Paint()..color = const Color(0xFFF8FBFF));
+    // Сосульки
+    for (var i = 0; i < 7; i++) {
+      final a = a0 + (a1 - a0) * (i + 0.5) / 7;
+      final base = ctr + Offset(math.cos(a), math.sin(a)) * (R - 0.018 * s);
+      final len = (0.03 + 0.025 * ((i * 37) % 3)) * s;
+      final ice = Path()
+        ..moveTo(base.dx - 0.012 * s, base.dy)
+        ..lineTo(base.dx + 0.012 * s, base.dy)
+        ..lineTo(base.dx, base.dy + len)
+        ..close();
+      canvas.drawPath(ice, Paint()..color = const Color(0xFFE1F5FE).withValues(alpha: 0.9));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_XmasPainter old) => old.t != t;
 }
