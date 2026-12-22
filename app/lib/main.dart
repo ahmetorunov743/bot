@@ -12,6 +12,7 @@ import 'chat_screen.dart';
 import 'config.dart';
 import 'onboarding_screen.dart';
 import 'theme.dart';
+import 'update_gate.dart';
 import 'visuals.dart';
 import 'i18n.dart';
 
@@ -51,6 +52,8 @@ class KoreshApp extends StatelessWidget {
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
         home: const StartGate(),
+        // Проверка обновлений над всеми экранами (update_gate.dart)
+        builder: (context, child) => UpdateGate(child: child ?? const SizedBox()),
       ),
       ),
       ),
