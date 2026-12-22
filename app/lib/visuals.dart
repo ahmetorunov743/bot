@@ -448,3 +448,201 @@ class _XmasPainter extends CustomPainter {
   @override
   bool shouldRepaint(_XmasPainter old) => old.t != t;
 }
+
+// ---------- Новогоднее меню ----------
+
+enum XmasKind { snow, garland, hat, icicles }
+
+/// Украшение пункта меню: сугроб, гирлянда, шапка на иконке или сосульки.
+/// Вне праздников возвращает пункт как есть.
+class XmasTile extends StatelessWidget {
+  const XmasTile({super.key, required this.kind, required this.child});
+  final XmasKind kind;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!festiveNow) return child;
+    Widget at({double? top, double? left, double? right, double? width, double? height, required Widget child}) =>
+        Positioned(top: top, left: left, right: right, width: width, height: height, child: IgnorePointer(child: child));
+    final deco = switch (kind) {
+      XmasKind.snow => at(top: -2, left: 10, right: 10, height: 18, child: CustomPaint(painter: _DriftPainter(seed: 3))),
+      XmasKind.icicles => at(top: 0, left: 10, right: 10, height: 16, child: CustomPaint(painter: _IciclePainter())),
+      XmasKind.garland => at(top: -3, left: 6, right: 6, height: 18, child: const XmasGarland(swagWidth: 46)),
+      XmasKind.hat => at(left: 13, top: 3, width: 26, height: 20, child: CustomPaint(painter: _MiniHatPainter())),
+    };
+    return Stack(clipBehavior: Clip.none, children: [child, deco]);
+  }
+}
+
+/// Гирлянда с провисами и мигающими лампочками на всю ширину.
+class XmasGarland extends StatefulWidget {
+  const XmasGarland({super.key, this.swagWidth = 64});
+  final double swagWidth;
+
+  @override
+  State<XmasGarland> createState() => _XmasGarlandState();
+}
+
+class _XmasGarlandState extends State<XmasGarland> with SingleTickerProviderStateMixin, _Clock {
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: seconds,
+          builder: (_, __) => CustomPaint(size: Size.infinite, painter: _GarlandPainter(seconds.value, widget.swagWidth)),
+        ),
+      );
+}
+
+class _GarlandPainter extends CustomPainter {
+  _GarlandPainter(this.t, this.swagW);
+  final double t, swagW;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final n = math.max(2, (w / swagW).round());
+    final sw = w / n, y0 = h * 0.12, sag = h * 0.45;
+    Offset at(int i, double f) => Offset(sw * (i + f), y0 + 4 * sag * f * (1 - f));
+    final wire = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = const Color(0xFF2E7D32);
+    final path = Path()..moveTo(0, y0);
+    for (var i = 0; i < n; i++) {
+      path.quadraticBezierTo(sw * (i + 0.5), y0 + 2 * sag, sw * (i + 1), y0);
+    }
+    canvas.drawPath(path, wire);
+    var b = 0;
+    for (var i = 0; i < n; i++) {
+      for (final f in const [0.25, 0.5, 0.75]) {
+        final p = at(i, f);
+        final col = _XmasPainter._bulbs[b % _XmasPainter._bulbs.length];
+        final on = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(t * 3 + b * 1.9));
+        canvas.drawCircle(p + const Offset(0, 5), 7, Paint()..color = col.withValues(alpha: 0.3 * on)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+        canvas.drawRect(Rect.fromCenter(center: p + const Offset(0, 1.5), width: 3.5, height: 3), Paint()..color = const Color(0xFF9E9E9E));
+        canvas.drawOval(Rect.fromCenter(center: p + const Offset(0, 6), width: 6, height: 8.5), Paint()..color = Color.lerp(col.withValues(alpha: 0.45), col, on)!);
+        b++;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GarlandPainter old) => old.t != t;
+}
+
+/// Сугробик вдоль верхнего края.
+class _DriftPainter extends CustomPainter {
+  _DriftPainter({this.seed = 1});
+  final int seed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final p = Path()..moveTo(0, 0);
+    for (var x = 0.0; x <= w; x += 4) {
+      final y = h * (0.45 + 0.3 * math.sin(x / 23 + seed) + 0.15 * math.sin(x / 9 + seed * 2));
+      p.lineTo(x, y.clamp(2.0, h));
+    }
+    p
+      ..lineTo(w, 0)
+      ..close();
+    canvas.drawPath(p.shift(const Offset(0, 1.2)), Paint()..color = const Color(0xFFB0BEC5).withValues(alpha: 0.7));
+    canvas.drawPath(p, Paint()..color = const Color(0xFFF8FBFF));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Полоска снега с сосульками разной длины.
+class _IciclePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, w, 4), const Radius.circular(2)), Paint()..color = const Color(0xFFF8FBFF));
+    final ice = Paint()..color = const Color(0xFFE1F5FE).withValues(alpha: 0.9);
+    var i = 0;
+    for (var x = 8.0; x < w - 4; x += 13, i++) {
+      final len = h * (0.45 + 0.55 * ((i * 7) % 5) / 4);
+      canvas.drawPath(
+        Path()
+          ..moveTo(x - 2.5, 3)
+          ..lineTo(x + 2.5, 3)
+          ..lineTo(x, len)
+          ..close(),
+        ice,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Маленькая шапка Деда Мороза — надевается на иконку.
+class _MiniHatPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    canvas.save();
+    canvas.translate(w * 0.42, h * 0.78);
+    canvas.rotate(-0.25);
+    final cap = Path()
+      ..moveTo(-w * 0.4, 0)
+      ..cubicTo(-w * 0.32, -h * 0.85, w * 0.25, -h * 0.95, w * 0.5, -h * 0.3)
+      ..cubicTo(w * 0.32, -h * 0.5, w * 0.3, -h * 0.25, w * 0.4, 0)
+      ..close();
+    canvas.drawPath(cap, Paint()..color = const Color(0xFFD62828));
+    canvas.drawCircle(Offset(w * 0.5, -h * 0.28), h * 0.17, Paint()..color = Colors.white);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: w * 0.92, height: h * 0.26), Radius.circular(h * 0.13)),
+      Paint()..color = Colors.white,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Тихий снегопад поверх области (касания проходят насквозь).
+class XmasSnowfall extends StatefulWidget {
+  const XmasSnowfall({super.key, this.count = 34});
+  final int count;
+
+  @override
+  State<XmasSnowfall> createState() => _XmasSnowfallState();
+}
+
+class _XmasSnowfallState extends State<XmasSnowfall> with SingleTickerProviderStateMixin, _Clock {
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: seconds,
+            builder: (_, __) => CustomPaint(size: Size.infinite, painter: _SnowfallPainter(seconds.value, widget.count)),
+          ),
+        ),
+      );
+}
+
+class _SnowfallPainter extends CustomPainter {
+  _SnowfallPainter(this.t, this.count);
+  final double t;
+  final int count;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rnd = math.Random(11);
+    for (var i = 0; i < count; i++) {
+      final x0 = rnd.nextDouble(), sp = 0.025 + rnd.nextDouble() * 0.035, ph = rnd.nextDouble(), r = 1.0 + rnd.nextDouble() * 2.0;
+      final y = (ph + t * sp) % 1.0;
+      final x = (x0 + 0.02 * math.sin(t * 0.9 + i)) * size.width;
+      canvas.drawCircle(Offset(x, y * size.height), r, Paint()..color = Colors.white.withValues(alpha: 0.35 + 0.25 * math.sin(i.toDouble()).abs()));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SnowfallPainter old) => old.t != t;
+}

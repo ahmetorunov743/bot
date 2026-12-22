@@ -772,21 +772,32 @@ class _ChatScreenState extends State<ChatScreen> {
     return Drawer(
       width: math.min(320, MediaQuery.of(context).size.width * 0.85),
       child: SafeArea(
-        child: Column(children: [
-          const SizedBox(height: 8),
-          item(Icons.edit_square, tr('Новый чат'), () {
-            _scaffold.currentState?.closeDrawer();
-            _open(null);
-          }),
-          item(Icons.extension_outlined, tr('Плагины'), () {
-            _scaffold.currentState?.closeDrawer();
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
-          }),
-          item(Icons.terminal, 'Kimaro Код', () {
-            _scaffold.currentState?.closeDrawer();
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CodeScreen()));
-          }),
-          item(Icons.folder_outlined, tr('Проекты'), () => _soon(tr('Проекты')), badge: tr('скоро')),
+        child: Stack(children: [
+        Column(children: [
+          // Новогоднее: гирлянда сверху (до 22 января)
+          if (festiveNow) const SizedBox(height: 26, width: double.infinity, child: XmasGarland()) else const SizedBox(height: 8),
+          XmasTile(
+            kind: XmasKind.snow,
+            child: item(Icons.edit_square, tr('Новый чат'), () {
+              _scaffold.currentState?.closeDrawer();
+              _open(null);
+            }),
+          ),
+          XmasTile(
+            kind: XmasKind.garland,
+            child: item(Icons.extension_outlined, tr('Плагины'), () {
+              _scaffold.currentState?.closeDrawer();
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
+            }),
+          ),
+          XmasTile(
+            kind: XmasKind.hat,
+            child: item(Icons.terminal, 'Kimaro Код', () {
+              _scaffold.currentState?.closeDrawer();
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CodeScreen()));
+            }),
+          ),
+          XmasTile(kind: XmasKind.icicles, child: item(Icons.folder_outlined, tr('Проекты'), () => _soon(tr('Проекты')), badge: tr('скоро'))),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -838,6 +849,8 @@ class _ChatScreenState extends State<ChatScreen> {
             subtitle: Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: k.muted, fontSize: 12)),
             trailing: Icon(Icons.chevron_right, color: k.muted),
           ),
+        ]),
+          if (festiveNow) const Positioned.fill(child: XmasSnowfall()),
         ]),
       ),
     );
