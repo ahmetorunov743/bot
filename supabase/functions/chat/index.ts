@@ -272,6 +272,7 @@ function withCors(handler: (req: Request) => Promise<Response>) {
 
 Deno.serve(withCors(async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405);
+  const T0 = Date.now(); // замер: где теряется время ответа
   if (!hasBrain) {
     console.error("no AI key: set ANTHROPIC_API_KEY, GROQ_API_KEY or GEMINI_API_KEY");
     return json({ error: "config", reply: "Брат, у меня мозги не подключены: хозяин ещё не вставил ключ нейросети на сервере." }, 503);
@@ -436,7 +437,9 @@ Deno.serve(withCors(async (req) => {
       }
       return ask(model, system, convo, maxReply, meter);
     };
+    const T1 = Date.now();
     reply = await brain();
+    console.log(`chat timing prep=${T1 - T0}ms model=${Date.now() - T1}ms ${meter.model ?? pick.key} out=${meter.tout}`);
     // Модель может вызвать инструменты: GitHub (только чтение), поиск, калькулятор, рисование
     const ctx: ToolCtx = { admin, userId, plan, charge: (t) => meter.micro += t, images, docs, searches, biz };
     for (let i = 0; reply && i < MAX_TOOL_CALLS; i++) {

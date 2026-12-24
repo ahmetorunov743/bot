@@ -195,19 +195,17 @@ Deno.serve(withCors(async (req) => {
             description: "Завершить звонок. Вызывай после короткого прощания, когда собеседник просит отключиться.",
           }],
         }],
-        // Перебивать можно, но шум/эхо из динамика не должны обрывать ответ: начало речи — низкая чувствительность,
-        // конец фразы — после 700 мс тишины (не рубит на коротких паузах)
+        // Обычная чувствительность: телефонный микрофон тихий, «низкая» не замечала речь — бот молчал.
+        // Эхо из динамика гасит само приложение. proactiveAudio убран: с ним модель могла решить «это не мне» и молчать.
         realtimeInputConfig: {
           activityHandling: "START_OF_ACTIVITY_INTERRUPTS",
           automaticActivityDetection: {
-            startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
-            endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-            prefixPaddingMs: 200,
-            silenceDurationMs: 700,
+            startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+            endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
+            prefixPaddingMs: 150,
+            silenceDurationMs: 600,
           },
         },
-        // Не отвечает на посторонние звуки и чужие разговоры рядом
-        proactivity: { proactiveAudio: true },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
       },

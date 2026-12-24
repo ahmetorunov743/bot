@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -66,6 +69,12 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() => _busy = true);
     try {
       if (supa.auth.currentUser?.isAnonymous == true) await supa.auth.signOut();
+      // Google в приложении — прямо на телефоне: выбор аккаунта Google, без браузера и сайта
+      if (p == OAuthProvider.google && !kIsWeb) {
+        final done = await _googleNative();
+        if (done != false) return; // true — вошли, null — человек сам закрыл окно
+        // false — на телефоне не вышло (нет Google-сервисов и т.п.): запасной путь через окно входа
+      }
       await supa.auth.signInWithOAuth(
         p,
         redirectTo: kIsWeb ? _redirect : _appRedirect,
@@ -78,6 +87,36 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() => _error = tr('Не открылся вход через {0}. Попробуй ещё раз.', [title]));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // Google Sign-In можно инициализировать только один раз за запуск — одноразовую строку держим вместе с ним
+  static String? _gsiNonce;
+
+  /// true — вошли, null — человек отменил, false — нативный вход недоступен (пойдём через окно входа)
+  Future<bool?> _googleNative() async {
+    try {
+      final gsi = GoogleSignIn.instance;
+      if (_gsiNonce == null) {
+        // Случайная строка: Google вшивает её хэш в токен, Supabase сверяет — чужой токен не подсунуть
+        final raw = base64Url.encode(List<int>.generate(32, (_) => Random.secure().nextInt(256)));
+        await gsi.initialize(serverClientId: kGoogleWebClientId, nonce: sha256.convert(utf8.encode(raw)).toString());
+        _gsiNonce = raw;
+      }
+      final acc = await gsi.authenticate(scopeHint: const ['email', 'profile']);
+      final idToken = acc.authentication.idToken;
+      if (idToken == null) return false;
+      await supa.auth.signInWithIdToken(provider: OAuthProvider.google, idToken: idToken, nonce: _gsiNonce);
+      return true;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) return null;
+      debugPrint('google native: ${e.code} ${e.description}');
+      return false;
+    } on AuthException {
+      rethrow;
+    } catch (e) {
+      debugPrint('google native: $e');
+      return false;
     }
   }
 

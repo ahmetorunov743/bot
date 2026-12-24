@@ -60,7 +60,9 @@ class LiveAudio {
   void _onFeed(int remaining) {
     if (!_ready) return;
     if (_queue.isEmpty) {
-      if (remaining == 0 && !_starving) {
+      // Очередь пуста — ответ доигрывает последние ~100 мс. Не ждём remaining == 0: на части телефонов
+      // этот колбэк больше не приходит, и приложение считало, что бот «всё ещё говорит» (глушило микрофон).
+      if (!_starving) {
         _starving = true;
         _fading = false;
         _gain = 0;

@@ -69,7 +69,7 @@ export async function askOpenRouter(key: string, system: string, messages: Msg[]
       reasoning: { effort: meter.effort, exclude: true },
       usage: { include: true },
       // Не отдаём переписку провайдерам, которые учатся на данных
-      provider: { data_collection: "deny" },
+      provider: { data_collection: "deny", sort: "latency" }, // самый быстрый поставщик, а не самый дешёвый
     }),
   });
   if (!res.ok) throw new Error(`openrouter ${res.status}: ${(await res.text()).slice(0, 300)}`);
