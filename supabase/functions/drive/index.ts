@@ -50,11 +50,10 @@ function withCors(handler: (req: Request) => Promise<Response>) {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-async function isPro(userId: string): Promise<boolean> {
-  const { data: p } = await admin.from("profiles").select("plan, plan_until, banned").eq("id", userId).maybeSingle();
-  if (!p || p.banned) return false;
-  const live = !p.plan_until || Date.parse(p.plan_until) > Date.now();
-  return live && ["pro", "business_director", "business_member"].includes(p.plan);
+// Плагины открыты для всех тарифов (решение 2026-12-24): проверяем только, что аккаунт не заблокирован.
+async function allowed(userId: string): Promise<boolean> {
+  const { data: p } = await admin.from("profiles").select("banned").eq("id", userId).maybeSingle();
+  return Boolean(p && !p.banned);
 }
 
 /** Возврат: на сайт или в приложение Android (по метке в state) */
@@ -97,7 +96,6 @@ Deno.serve(withCors(async (req) => {
   if (body.action === "picker") {
     const t = await readTicket(String(body.ticket ?? ""), "pick");
     if (!t) return json({ error: "ticket", reply: "Ссылка устарела. Открой выбор файлов из Kimaro ещё раз." }, 401);
-    if (!(await isPro(t.u))) return json({ error: "plan" }, 403);
     const token = await getDriveToken(admin, t.u, false);
     if (!token) return json({ error: "not_connected", reply: "Сначала подключи Google Диск в Kimaro." }, 409);
     return json({ token, api_key: PICKER_KEY, app_id: PICKER_APP_ID, client_id: Deno.env.get("GOOGLE_CLIENT_ID") ?? "", company: Boolean(t.c) });
@@ -139,11 +137,9 @@ Deno.serve(withCors(async (req) => {
     }
     case "start": {
       if (!DRIVE_CONFIGURED) return json({ error: "config", reply: "Google Диск ещё не настроен на сервере." }, 503);
-      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
       return json({ url: authorizeUrl(await makeTicket(userId, "state", { p: body.platform === "app" ? "app" : "web" })) });
     }
     case "pick_link": {
-      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
       let extra: Record<string, unknown> = {};
       if (body.company === true) {
         const { data: co } = await admin.from("companies").select("id").eq("owner_id", userId).maybeSingle();
@@ -189,7 +185,7 @@ Deno.serve(withCors(async (req) => {
       if (!yes) return json({ status: "rejected" });
       let status = "done", result: string;
       try {
-        if (!(await isPro(userId))) throw new Error("Плагины доступны в Pro.");
+        if (!(await allowed(userId))) throw new Error("Аккаунт заблокирован.");
         if (row.kind !== "create") throw new Error("неизвестное действие");
         const token = await getDriveToken(admin, userId);
         if (!token) throw new Error("Google Диск не подключён или выключен");

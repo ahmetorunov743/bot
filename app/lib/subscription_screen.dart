@@ -35,7 +35,7 @@ List<_PlanInfo> get _plans => [
   ], trial: true),
   _PlanInfo('pro', 'Pro', tr('\$20 / месяц'), [
     tr('Модели на выбор: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5'),
-    tr('Kimaro Код и плагины'),
+    tr('Kimaro Код и диагностика машин'),
     tr('Лимит в 3 раза больше, чем на Plus'),
     tr('В 2 раза больше картинок, чем на Plus'),
     tr('В 3 раза больше места для файлов, чем на Plus'),

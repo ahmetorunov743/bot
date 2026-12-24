@@ -400,20 +400,19 @@ Deno.serve(withCors(async (req) => {
     meter.fast = !smart;
     const maxReply = codeMode ? CODE_REPLY_TOKENS : paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     // Плагины (GitHub) — с Pro и в Бизнесе
+    // Плагины открыты для всех тарифов; платной (Pro и Бизнес) осталась только диагностика машин
     const pro = tierOf(plan) === "pro";
     const [ghToken, mail, drive, figma, spotify, onPlugs] = await Promise.all([
-      pro ? getUserToken(admin, userId).catch(() => null) : null,
-      pro ? loadMail(admin, userId).catch(() => null) : null,
-      pro ? getDriveToken(admin, userId).catch(() => null) : null,
-      pro ? getPlugToken(admin, userId, "figma").catch(() => null) : null,
-      pro ? getPlugToken(admin, userId, "spotify").catch(() => null) : null,
+      getUserToken(admin, userId).catch(() => null),
+      loadMail(admin, userId).catch(() => null),
+      getDriveToken(admin, userId).catch(() => null),
+      getPlugToken(admin, userId, "figma").catch(() => null),
+      getPlugToken(admin, userId, "spotify").catch(() => null),
       // Плагины без входа (просто включить): Flutter и диагностика машин
-      pro
-        ? admin.from("user_plugins").select("plugin").eq("user_id", userId).eq("enabled", true).in("plugin", ["flutter", "car"])
-          .then((r: { data: { plugin: string }[] | null }) => new Set((r.data ?? []).map((x) => x.plugin)), () => new Set<string>())
-        : new Set<string>(),
+      admin.from("user_plugins").select("plugin").eq("user_id", userId).eq("enabled", true).in("plugin", ["flutter", "car"])
+        .then((r: { data: { plugin: string }[] | null }) => new Set((r.data ?? []).map((x) => x.plugin)), () => new Set<string>()),
     ]);
-    const flutter = onPlugs.has("flutter"), car = onPlugs.has("car");
+    const flutter = onPlugs.has("flutter"), car = pro && onPlugs.has("car");
     const [known, bizGot] = await Promise.all([factsP, plan.startsWith("business") ? loadBiz(admin, userId).catch(() => null) : null]);
     biz = bizGot;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: uiLang ?? profile.lang, facts: profile.facts }) + toolsPrompt() +

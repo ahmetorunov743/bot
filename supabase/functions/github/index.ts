@@ -46,11 +46,10 @@ function withCors(handler: (req: Request) => Promise<Response>) {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Плагины — с Pro и в Бизнесе (Plus из режима запуска сюда не попадает) */
-async function isPro(userId: string): Promise<boolean> {
-  const { data: p } = await admin.from("profiles").select("plan, plan_until, banned").eq("id", userId).maybeSingle();
-  if (!p || p.banned) return false;
-  const live = !p.plan_until || Date.parse(p.plan_until) > Date.now();
-  return live && ["pro", "business_director", "business_member"].includes(p.plan);
+// Плагины открыты для всех тарифов (решение 2026-12-24): проверяем только, что аккаунт не заблокирован.
+async function allowed(userId: string): Promise<boolean> {
+  const { data: p } = await admin.from("profiles").select("banned").eq("id", userId).maybeSingle();
+  return Boolean(p && !p.banned);
 }
 
 Deno.serve(withCors(async (req) => {
@@ -122,9 +121,9 @@ Deno.serve(withCors(async (req) => {
         .eq("id", id).eq("status", "pending").select("id");
       if (!claimed?.length) return json({ status: "done" });
       if (next === "rejected") return json({ status: "rejected" });
-      if (!(await isPro(userId))) {
-        await admin.from("plugin_actions").update({ status: "failed", result: "Нужен тариф Pro", payload: {} }).eq("id", id);
-        return json({ status: "failed", result: "Плагины доступны в Pro." });
+      if (!(await allowed(userId))) {
+        await admin.from("plugin_actions").update({ status: "failed", result: "Аккаунт заблокирован", payload: {} }).eq("id", id);
+        return json({ status: "failed", result: "Аккаунт заблокирован." });
       }
       const token = await getUserToken(admin, userId);
       let status = "done", result: string;
@@ -141,7 +140,6 @@ Deno.serve(withCors(async (req) => {
     case "repos":
     case "import":
     case "propose": {
-      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
       const token = await getUserToken(admin, userId);
       if (!token) return json({ error: "not_connected", reply: "Сначала подключи GitHub в плагинах." }, 409);
       try {

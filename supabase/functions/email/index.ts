@@ -35,11 +35,10 @@ function withCors(handler: (req: Request) => Promise<Response>) {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** Плагины — с Pro и в Бизнесе */
-async function isPro(userId: string): Promise<boolean> {
-  const { data: p } = await admin.from("profiles").select("plan, plan_until, banned").eq("id", userId).maybeSingle();
-  if (!p || p.banned) return false;
-  const live = !p.plan_until || Date.parse(p.plan_until) > Date.now();
-  return live && ["pro", "business_director", "business_member"].includes(p.plan);
+// Плагины открыты для всех тарифов (решение 2026-12-24): проверяем только, что аккаунт не заблокирован.
+async function allowed(userId: string): Promise<boolean> {
+  const { data: p } = await admin.from("profiles").select("banned").eq("id", userId).maybeSingle();
+  return Boolean(p && !p.banned);
 }
 
 // Защита от перебора паролей: не больше 5 попыток подключения за 10 минут
@@ -80,7 +79,6 @@ Deno.serve(withCors(async (req) => {
       });
     }
     case "connect": {
-      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
       if (tooMany(userId)) return json({ error: "rate", reply: "Слишком много попыток. Подожди 10 минут." }, 429);
       const provider = typeof body.provider === "string" && (body.provider in PROVIDERS || body.provider === "custom") ? body.provider : null;
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
@@ -132,7 +130,7 @@ Deno.serve(withCors(async (req) => {
       if (!yes) return json({ status: "rejected" });
       let status = "done", result: string;
       try {
-        if (!(await isPro(userId))) throw new Error("Плагины доступны в Pro.");
+        if (!(await allowed(userId))) throw new Error("Аккаунт заблокирован.");
         if (row.kind !== "send") throw new Error("неизвестное действие");
         const acc = await loadAccount(admin, userId);
         if (!acc) throw new Error("Почта не подключена или выключена");

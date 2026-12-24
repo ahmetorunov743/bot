@@ -528,7 +528,7 @@ const _en = <String, String>{
   'Модель: Mistral Nemo': 'Model: Mistral Nemo',
   'Модели: Claude Sonnet 5.5 и GPT-4o mini': 'Models: Claude Sonnet 5.5 and GPT-4o mini',
   'Модели на выбор: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5': 'Choose a model: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5',
-  'Kimaro Код и плагины': 'Kimaro Code and plugins',
+  'Kimaro Код и диагностика машин': 'Kimaro Code and car diagnostics',
   'Длинные звонки': 'Long calls',
   'Kimaro для бизнеса': 'Kimaro for business',
   'Kimaro помогает вести компанию: отделы и роли, учёт рабочего времени, задачи, заявки на материалы, зарплаты и отчёты — всё в одном месте.': 'Kimaro helps you run your company: departments and roles, work-time tracking, tasks, material requests, payroll and reports — all in one place.',
@@ -1010,6 +1010,7 @@ const _en = <String, String>{
   'Обновить страницу': 'Reload page',
   'Обновить в Google Play': 'Update in Google Play',
   'Я уже обновил': 'I\'ve already updated',
+  'Диагностика машин доступна в Pro и Бизнесе. Остальные плагины — на любом тарифе.': 'Car diagnostics is available in Pro and Business. All other plugins work on any plan.',
 };
 
 const _ar = <String, String>{
@@ -1441,7 +1442,7 @@ const _ar = <String, String>{
   'Модель: Mistral Nemo': 'النموذج: Mistral Nemo',
   'Модели: Claude Sonnet 5.5 и GPT-4o mini': 'النماذج: Claude Sonnet 5.5 وGPT-4o mini',
   'Модели на выбор: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5': 'اختر النموذج: Nemotron 3 Ultra وClaude Sonnet 5.5 وClaude Opus 5.5',
-  'Kimaro Код и плагины': 'Kimaro Code والإضافات',
+  'Kimaro Код и диагностика машин': 'Kimaro Code وتشخيص السيارات',
   'Длинные звонки': 'مكالمات طويلة',
   'Kimaro для бизнеса': 'Kimaro للأعمال',
   'Kimaro помогает вести компанию: отделы и роли, учёт рабочего времени, задачи, заявки на материалы, зарплаты и отчёты — всё в одном месте.': 'يساعدك Kimaro في إدارة شركتك: الأقسام والأدوار، وتتبع وقت العمل، والمهام، وطلبات المواد، والرواتب والتقارير — كل ذلك في مكان واحد.',
@@ -1923,6 +1924,7 @@ const _ar = <String, String>{
   'Обновить страницу': 'إعادة تحميل الصفحة',
   'Обновить в Google Play': 'التحديث من Google Play',
   'Я уже обновил': 'لقد حدّثت بالفعل',
+  'Диагностика машин доступна в Pro и Бизнесе. Остальные плагины — на любом тарифе.': 'تشخيص السيارات متاح في Pro والأعمال. باقي الإضافات تعمل على أي خطة.',
 };
 
 const _hi = <String, String>{
@@ -2354,7 +2356,7 @@ const _hi = <String, String>{
   'Модель: Mistral Nemo': 'मॉडल: Mistral Nemo',
   'Модели: Claude Sonnet 5.5 и GPT-4o mini': 'मॉडल: Claude Sonnet 5.5 और GPT-4o mini',
   'Модели на выбор: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5': 'मॉडल चुनें: Nemotron 3 Ultra, Claude Sonnet 5.5, Claude Opus 5.5',
-  'Kimaro Код и плагины': 'Kimaro Code और प्लगइन',
+  'Kimaro Код и диагностика машин': 'Kimaro Code और कार डायग्नोस्टिक्स',
   'Длинные звонки': 'लंबी कॉल',
   'Kimaro для бизнеса': 'व्यवसाय के लिए Kimaro',
   'Kimaro помогает вести компанию: отделы и роли, учёт рабочего времени, задачи, заявки на материалы, зарплаты и отчёты — всё в одном месте.': 'Kimaro आपकी कंपनी चलाने में मदद करता है: विभाग और भूमिकाएँ, काम के समय का हिसाब, कार्य, सामग्री के अनुरोध, वेतन और रिपोर्ट — सब एक जगह।',
@@ -2836,6 +2838,7 @@ const _hi = <String, String>{
   'Обновить страницу': 'पेज रीलोड करें',
   'Обновить в Google Play': 'Google Play में अपडेट करें',
   'Я уже обновил': 'मैंने अपडेट कर लिया',
+  'Диагностика машин доступна в Pro и Бизнесе. Остальные плагины — на любом тарифе.': 'कार डायग्नोस्टिक्स Pro और बिज़नेस में है। बाकी सभी प्लगइन किसी भी प्लान पर।',
 };
 
 const kTr = <String, Map<String, String>>{'en': _en, 'ar': _ar, 'hi': _hi};

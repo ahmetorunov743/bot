@@ -37,11 +37,10 @@ function withCors(handler: (req: Request) => Promise<Response>) {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-async function isPro(userId: string): Promise<boolean> {
-  const { data: p } = await admin.from("profiles").select("plan, plan_until, banned").eq("id", userId).maybeSingle();
-  if (!p || p.banned) return false;
-  const live = !p.plan_until || Date.parse(p.plan_until) > Date.now();
-  return live && ["pro", "business_director", "business_member"].includes(p.plan);
+// Плагины открыты для всех тарифов (решение 2026-12-24): проверяем только, что аккаунт не заблокирован.
+async function allowed(userId: string): Promise<boolean> {
+  const { data: p } = await admin.from("profiles").select("banned").eq("id", userId).maybeSingle();
+  return Boolean(p && !p.banned);
 }
 
 function back(app: boolean, provider: string, ok: boolean): Response {
@@ -107,7 +106,7 @@ Deno.serve(withCors(async (req) => {
     if (!yes) return json({ status: "rejected" });
     let status = "done", result: string;
     try {
-      if (!(await isPro(userId))) throw new Error("Плагины доступны в Pro.");
+      if (!(await allowed(userId))) throw new Error("Аккаунт заблокирован.");
       const token = await getToken(admin, userId, "spotify");
       if (!token) throw new Error("Spotify не подключён или выключен");
       result = await executeSpotify(token, row.kind, row.payload);
@@ -129,7 +128,6 @@ Deno.serve(withCors(async (req) => {
     }
     case "start": {
       if (!configured(p)) return json({ error: "config", reply: "Этот плагин ещё не настроен на сервере." }, 503);
-      if (!(await isPro(userId))) return json({ error: "plan", reply: "Плагины доступны в Pro." }, 403);
       return json({ url: authorizeUrl(p, await makeState(userId, p, body.platform === "app")) });
     }
     case "disconnect": {

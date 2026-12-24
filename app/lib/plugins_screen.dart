@@ -132,9 +132,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
             !_configured ? tr('Скоро') : (_connected ? tr('Подключён{0}', [_login != null ? ' как @$_login' : '']) : tr('Не подключён')),
             style: TextStyle(color: k.muted),
           ),
-          trailing: !_pro
-              ? Icon(Icons.lock_outline, color: k.muted)
-              : _connected
+          trailing: _connected
                   ? Switch(value: _enabled, onChanged: _busy ? null : _toggle)
                   : FilledButton(
                       style: FilledButton.styleFrom(minimumSize: const Size(110, 36)),
@@ -142,7 +140,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                       child: Text(tr('Подключить'), style: const TextStyle(fontSize: 14)),
                     ),
         ),
-        if (_connected && _pro)
+        if (_connected)
           IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
       ]);
 
@@ -164,7 +162,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                     child: Row(children: [
                       Icon(Icons.lock_outline, color: kAccent),
                       const SizedBox(width: 10),
-                      Expanded(child: Text(tr('Плагины доступны в Pro и Бизнесе.'))),
+                      Expanded(child: Text(tr('Диагностика машин доступна в Pro и Бизнесе. Остальные плагины — на любом тарифе.'))),
                       TextButton(
                         onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionScreen())),
                         child: Text(tr('Посмотреть Pro')),
@@ -176,13 +174,13 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                   footer: tr('Перед изменением в GitHub, отправкой письма, новым файлом на Диске или плейлистом Kimaro показывает, что именно сделает, и ждёт твоего «да».'),
                   children: [
                     _github(k),
-                    FlutterPluginTile(pro: _pro),
-                    EmailPluginTile(pro: _pro),
+                    FlutterPluginTile(pro: true),
+                    EmailPluginTile(pro: true),
                     CarPluginTile(pro: _pro),
                   ],
                 ),
                 IosSection(header: tr('Работа'), children: [
-                  DrivePluginTile(pro: _pro),
+                  DrivePluginTile(pro: true),
                 ]),
                 IosSection(header: tr('Дизайн'), children: [
                   OAuthPluginTile(
@@ -190,7 +188,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                       title: 'Figma',
                       icon: Icons.design_services,
                       color: const Color(0xFFA259FF),
-                      pro: _pro,
+                      pro: true,
                       info: tr('Kimaro смотрит твои макеты в Figma: структуру, цвета, тексты — и помогает перенести дизайн в код. Только чтение: в Figma он ничего не меняет.')),
                 ]),
                 IosSection(header: tr('Музыка'), children: [
@@ -199,7 +197,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                       title: 'Spotify',
                       icon: Icons.music_note_rounded,
                       color: const Color(0xFF1DB954),
-                      pro: _pro,
+                      pro: true,
                       info: tr('Плейлисты, поиск музыки и управление воспроизведением. Управлять плеером можно только с Spotify Premium. Новый плейлист или изменения — только после твоего «да». Музыку Kimaro не скачивает.')),
                 ]),
                 IosSection(children: [
