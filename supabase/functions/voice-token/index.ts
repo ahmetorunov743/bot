@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildSystemPrompt } from "./persona.ts";
-import { checkBudget, effectivePlan, isPaid, limitError, limitReply, type Plan, spend, unitMicro } from "./plans.ts";
+import { checkBudget, effectivePlan, isPaid, launchMode, limitError, limitReply, loadConfig, type Plan, spend, unitMicro } from "./plans.ts";
 
 // Голосовой режим Кореша через Gemini Live.
 // action "token": проверяет лимиты и выдаёт одноразовый ephemeral-токен,
@@ -105,7 +105,20 @@ Deno.serve(withCors(async (req) => {
   if (body.action !== "token") return json({ error: "action" }, 400);
   const uiLang = typeof body.lang === "string" && /^(en|ru|ar|hi)$/.test(body.lang) ? body.lang : null;
 
+  // Ускорение: история чата и настройки тарифов грузятся параллельно с профилем
+  const warmP = Promise.all([launchMode(admin), loadConfig(admin)]).catch(() => null);
+  const histP = (async () => {
+    if (!convId) return { ref: null as string | null, rows: [] as { role: string; content: string }[] };
+    const { data: c } = await admin.from("conversations").select("id").eq("id", convId).eq("user_id", userId).maybeSingle();
+    if (!c) return { ref: null, rows: [] };
+    const { data: r } = await admin.from("messages").select("role, content")
+      .eq("conversation_id", c.id).eq("user_id", userId)
+      .order("created_at", { ascending: false }).limit(CONTEXT_MESSAGES);
+    return { ref: c.id as string, rows: (r ?? []) as { role: string; content: string }[] };
+  })().catch(() => ({ ref: null as string | null, rows: [] as { role: string; content: string }[] }));
+
   // 1. Профиль и лимиты (те же счётчики, что у текста: звонок = 1 сообщение)
+  await warmP;
   const { data: profile } = await admin.from("profiles").select("name, mat, style_pacan, style_fun, lang, facts, is_premium, plan, plan_until, banned, voice").eq("id", userId).maybeSingle();
   if (!profile) return json({ error: "profile", reply: "Сначала познакомься со мной в чате." }, 400);
   if (profile.banned) return json({ error: "banned", reply: "Аккаунт заблокирован. Вопросы — в техподдержку." }, 403);
@@ -135,19 +148,12 @@ Deno.serve(withCors(async (req) => {
     }, 429);
   }
 
-  // 2. Диалог (только свой)
-  let convRef: string | null = null;
-  if (convId) {
-    const { data } = await admin.from("conversations").select("id").eq("id", convId).eq("user_id", userId).maybeSingle();
-    convRef = data?.id ?? null;
-  }
-
-  // 3. Что было в чате до звонка — чтобы собеседник продолжил разговор, а не начинал заново
+  // 2–3. Диалог (только свой) и что было в чате до звонка — уже загружено параллельно
+  const hist = await histP;
+  const convRef: string | null = hist.ref;
   let context = "";
   if (convRef) {
-    const { data: rows } = await admin.from("messages").select("role, content")
-      .eq("conversation_id", convRef).eq("user_id", userId)
-      .order("created_at", { ascending: false }).limit(CONTEXT_MESSAGES);
+    const rows = hist.rows;
     const lines: string[] = [];
     let total = 0;
     for (const m of rows ?? []) {
@@ -225,8 +231,10 @@ Deno.serve(withCors(async (req) => {
     return json({ error: "ai", reply: "Не могу дозвониться до мозгов, брат. Попробуй через минутку." }, 502);
   }
 
-  const { data: call } = await admin.from("voice_calls").insert({ user_id: userId, conversation_id: convRef }).select("id").single();
-  await spend(admin, userId, plan, { kind: "voice", micro: unitMicro("voice_min", PREPAID_MIN), model: VOICE_MODEL });
+  const [{ data: call }] = await Promise.all([
+    admin.from("voice_calls").insert({ user_id: userId, conversation_id: convRef }).select("id").single(),
+    spend(admin, userId, plan, { kind: "voice", micro: unitMicro("voice_min", PREPAID_MIN), model: VOICE_MODEL }),
+  ]);
 
   return json({
     token: tok.name, // одноразовый, живёт минуты; ключ Gemini остаётся на сервере

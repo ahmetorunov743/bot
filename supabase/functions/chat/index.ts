@@ -15,7 +15,7 @@ import { askOpenRouter, OR_KEY } from "./openrouter.ts";
 import { claudeFallback, pickModel } from "./models.ts";
 import { factsFor, learnFromSearches } from "./knowledge.ts";
 import { type Block, loadAttachments, marker, markersToText, parseAttachments, stripMarkers } from "./attachments.ts";
-import { checkBudget, claudeMicro, effectivePlan, isPaid, limitError, limitReply, type Plan, spend, tierOf } from "./plans.ts";
+import { checkBudget, claudeMicro, effectivePlan, isPaid, launchMode, limitError, limitReply, loadConfig, type Plan, spend, tierOf } from "./plans.ts";
 
 // Бесплатным — дешёвая модель, премиуму — умная
 const MODEL_FREE = Deno.env.get("KORESH_MODEL_FREE") ?? "claude-haiku-5-5";
@@ -311,8 +311,21 @@ Deno.serve(withCors(async (req) => {
     return json({ error: "too_long", reply: `Брат, это простыня 😅 Давай покороче, до ${MAX_INPUT_CHARS} символов.` }, 413);
   }
 
+  // Ускорение: всё, что не зависит друг от друга, запрашиваем сразу и параллельно
+  const warmP = Promise.all([launchMode(admin), loadConfig(admin)]).catch(() => null);
+  const factsP = codeMode ? Promise.resolve("") : factsFor(admin, text).catch(() => "");
+  const histP = (async () => {
+    if (!convId) return { conv: null as { id: string; title: string } | null, rows: [] as Msg[] };
+    const { data: c } = await admin.from("conversations").select("id, title")
+      .eq("id", convId).eq("user_id", userId).eq("kind", codeMode ? "code" : "chat").maybeSingle();
+    if (!c) return { conv: null, rows: [] as Msg[] };
+    const { data: r } = await admin.from("messages").select("role, content")
+      .eq("conversation_id", c.id).order("created_at", { ascending: false }).limit(HISTORY_SIZE);
+    return { conv: c as { id: string; title: string }, rows: (r ?? []) as Msg[] };
+  })().catch(() => ({ conv: null as { id: string; title: string } | null, rows: [] as Msg[] }));
+
   // 2. Профиль
-  let { data: profile } = await admin.from("profiles").select("*").eq("id", userId).maybeSingle();
+  let [{ data: profile }] = await Promise.all([admin.from("profiles").select("*").eq("id", userId).maybeSingle(), warmP]);
   if (!profile) {
     const ins = await admin.from("profiles").upsert({ id: userId }).select().single();
     profile = ins.data;
@@ -354,21 +367,10 @@ Deno.serve(withCors(async (req) => {
     return json({ error: "window_limit", reply: "Брат, на сегодня хватит 😅 Завтра продолжим." }, 429);
   }
 
-  // 4. Диалог: чужой или удалённый = как будто его нет, создадим новый
-  let conv: { id: string; title: string } | null = null;
-  if (convId) {
-    const { data } = await admin.from("conversations").select("id, title")
-      .eq("id", convId).eq("user_id", userId).eq("kind", codeMode ? "code" : "chat").maybeSingle();
-    conv = data;
-  }
-  const { data: rows } = conv
-    ? await admin
-      .from("messages")
-      .select("role, content")
-      .eq("conversation_id", conv.id)
-      .order("created_at", { ascending: false })
-      .limit(HISTORY_SIZE)
-    : { data: [] as Msg[] };
+  // 4. Диалог: чужой или удалённый = как будто его нет, создадим новый (запрос уже идёт параллельно)
+  const got0 = await histP;
+  let conv: { id: string; title: string } | null = got0.conv;
+  const rows = got0.rows;
   const history: Msg[] = (rows ?? []).reverse().map((m: Msg) => ({ role: m.role, content: markersToText(m.content) }));
   const isFirst = history.length === 0;
   // Обрезаем старое, если история слишком длинная
@@ -398,18 +400,22 @@ Deno.serve(withCors(async (req) => {
     meter.fast = !smart;
     const maxReply = codeMode ? CODE_REPLY_TOKENS : paid ? PAID_REPLY_TOKENS : REPLY_TOKENS;
     // Плагины (GitHub) — с Pro и в Бизнесе
-    const ghToken = tierOf(plan) === "pro" ? await getUserToken(admin, userId).catch(() => null) : null;
-    const mail = tierOf(plan) === "pro" ? await loadMail(admin, userId).catch(() => null) : null;
-    const drive = tierOf(plan) === "pro" ? await getDriveToken(admin, userId).catch(() => null) : null;
-    const figma = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "figma").catch(() => null) : null;
-    const spotify = tierOf(plan) === "pro" ? await getPlugToken(admin, userId, "spotify").catch(() => null) : null;
-    // Плагины без входа (просто включить): Flutter и диагностика машин
-    const onPlugs = tierOf(plan) === "pro"
-      ? new Set(((await admin.from("user_plugins").select("plugin").eq("user_id", userId).eq("enabled", true).in("plugin", ["flutter", "car"])).data ?? []).map((r: { plugin: string }) => r.plugin))
-      : new Set<string>();
+    const pro = tierOf(plan) === "pro";
+    const [ghToken, mail, drive, figma, spotify, onPlugs] = await Promise.all([
+      pro ? getUserToken(admin, userId).catch(() => null) : null,
+      pro ? loadMail(admin, userId).catch(() => null) : null,
+      pro ? getDriveToken(admin, userId).catch(() => null) : null,
+      pro ? getPlugToken(admin, userId, "figma").catch(() => null) : null,
+      pro ? getPlugToken(admin, userId, "spotify").catch(() => null) : null,
+      // Плагины без входа (просто включить): Flutter и диагностика машин
+      pro
+        ? admin.from("user_plugins").select("plugin").eq("user_id", userId).eq("enabled", true).in("plugin", ["flutter", "car"])
+          .then((r: { data: { plugin: string }[] | null }) => new Set((r.data ?? []).map((x) => x.plugin)), () => new Set<string>())
+        : new Set<string>(),
+    ]);
     const flutter = onPlugs.has("flutter"), car = onPlugs.has("car");
-    const known = await factsFor(admin, text).catch(() => "");
-    biz = plan.startsWith("business") ? await loadBiz(admin, userId).catch(() => null) : null;
+    const [known, bizGot] = await Promise.all([factsP, plan.startsWith("business") ? loadBiz(admin, userId).catch(() => null) : null]);
+    biz = bizGot;
     const system = buildSystemPrompt({ name: profile.name, mat: profile.mat, pacan: profile.style_pacan, fun: profile.style_fun, lang: uiLang ?? profile.lang, facts: profile.facts }) + toolsPrompt() +
       (ghToken ? GH_TOOLS_PROMPT : "") + (mail ? EMAIL_TOOLS_PROMPT : "") + (drive ? DRIVE_TOOLS_PROMPT : "") + (figma ? FIGMA_PROMPT : "") + (spotify ? SPOTIFY_PROMPT : "") + (flutter ? FLUTTER_PROMPT : "") + (car ? CAR_PROMPT : "") + (biz ? bizPrompt(biz) : "") + (codeMode ? codePrompt(workspace) : known) +
       langDirective(replyLang(text, uiLang ?? profile.lang));
