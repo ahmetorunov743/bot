@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +6,7 @@ import 'billing.dart';
 import 'main.dart';
 import 'support.dart';
 import 'theme.dart';
+import 'visuals.dart';
 import 'trial_reminder.dart';
 import 'i18n.dart';
 
@@ -176,7 +178,23 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final showBusiness = kIsWeb || _st.isBusiness; // в Android Бизнес не продаём (правила Google Play)
     return Scaffold(
       appBar: AppBar(title: Text(tr('Подписка'), style: const TextStyle(fontWeight: FontWeight.w600))),
-      body: _loading
+      body: Stack(children: [
+        // Живой свет под стеклянными карточками (тот же, что в чате)
+        const Positioned.fill(child: Aurora(intensity: 1.3)),
+        Theme(
+          data: Theme.of(context).brightness == Brightness.dark
+              ? Theme.of(context).copyWith(
+                  filledButtonTheme: FilledButtonThemeData(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF0B0B0D),
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                )
+              : Theme.of(context),
+          child: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: () async {
@@ -227,6 +245,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ]);
               }),
             ),
+        ),
+      ]),
     );
   }
 
@@ -285,9 +305,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final eff = _st.effective;
     final isPlay = _st.source == 'play' && _st.plan != 'free';
     final biz = _st.business;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(18)),
+    return GlassCard(
+      padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(tr('Твой тариф: {0}', [_planTitle(eff)]), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
         if (_st.until != null && _st.plan != 'free' && eff == _st.plan)
@@ -375,8 +394,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   Widget _badge(String text) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(color: kAccent.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(20)),
-        child: Text(text, style: TextStyle(color: kAccent, fontSize: 12, fontWeight: FontWeight.w600)),
+        // Тёмная подложка: на стекле поверх оранжевого света плашка не сливается
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: kAccent.withValues(alpha: 0.6)),
+        ),
+        child: Text(text, style: TextStyle(color: Color.lerp(kAccent, Colors.white, 0.25), fontSize: 12, fontWeight: FontWeight.w700)),
       );
 
   Widget _planCard(_PlanInfo p, KColors k) {
@@ -387,20 +411,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     // Тот же тариф, но другой период (Pro: месяц ↔ год)
     final switchPeriod = !_st.launchMode && mine && p.yearly && Billing.supported && _st.source == 'play' &&
         _periodFor(p) != ((_st.playBasePlan ?? '').contains('year') ? 'year' : 'month');
-    return Container(
+    return GlassCard(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: k.card,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: mine ? kAccent : Colors.transparent, width: 2),
-      ),
+      padding: const EdgeInsets.all(18),
+      highlight: mine,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Text(p.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const Spacer(),
           if (!_st.launchMode || p.id == 'free')
-            Text(_price(p), style: TextStyle(fontWeight: FontWeight.w600, color: kAccent)),
+            Text(_price(p), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
         ]),
         if (!_st.launchMode && (_trialAvailable(p) || (p.yearly && _period == 'year'))) ...[
           const SizedBox(height: 6),
@@ -459,14 +479,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Widget _businessCard(KColors k) {
     final mine = _st.isBusiness;
     final biz = _st.business;
-    return Container(
+    return GlassCard(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: k.card,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: mine ? kAccent : Colors.transparent, width: 2),
-      ),
+      padding: const EdgeInsets.all(18),
+      highlight: mine,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Text(tr('Бизнес'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
@@ -476,7 +492,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               _period == 'year'
                   ? tr('от {0} / год за место', [_usd(BusinessBilling.memberUsd * 12 * (1 - BusinessBilling.yearDiscount))])
                   : tr('от {0} / месяц за место', [_usd(BusinessBilling.memberUsd)]),
-              style: TextStyle(fontWeight: FontWeight.w600, color: kAccent),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
             ),
         ]),
         if (_period == 'year' && !mine) ...[const SizedBox(height: 6), _badge(tr('−20% за год'))],
@@ -641,6 +657,50 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           ]),
         );
       }),
+    );
+  }
+}
+
+
+/// Полупрозрачная «стеклянная» карточка: размытие того, что под ней, лёгкий светлый налёт и тонкая рамка.
+/// highlight — оранжевая рамка (текущий тариф).
+class GlassCard extends StatelessWidget {
+  const GlassCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.margin, this.highlight = false});
+  final Widget child;
+  final EdgeInsets padding;
+  final EdgeInsets? margin;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final r = BorderRadius.circular(22);
+    return Padding(
+      padding: margin ?? EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: r,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              borderRadius: r,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: dark
+                    ? [Colors.white.withValues(alpha: 0.11), Colors.white.withValues(alpha: 0.03)]
+                    : [Colors.white.withValues(alpha: 0.75), Colors.white.withValues(alpha: 0.45)],
+              ),
+              border: Border.all(
+                color: highlight ? kAccent : (dark ? Colors.white.withValues(alpha: 0.16) : Colors.black.withValues(alpha: 0.06)),
+                width: highlight ? 1.6 : 1,
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
     );
   }
 }
