@@ -274,10 +274,16 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
           ),
           child: Padding(
             padding: EdgeInsets.all(w),
-            child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: widget.bg ?? Theme.of(context).scaffoldBackgroundColor)),
+            child: Container(decoration: BoxDecoration(shape: BoxShape.circle, color: widget.bg ?? _solidBg(context))),
           ),
         ),
       );
+}
+
+/// Цвет «дырки» внутри колец шара: фон экрана, а если он прозрачный (стеклянная тема) — почти чёрный
+Color _solidBg(BuildContext context) {
+  final c = Theme.of(context).scaffoldBackgroundColor;
+  return c.a < 1 ? const Color(0xFF060607) : c;
 }
 
 /// Лого Orvena Digital (четыре плитки), рисуем сами — без внешних картинок.
@@ -645,4 +651,41 @@ class _SnowfallPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SnowfallPainter old) => old.t != t;
+}
+
+/// Статичный «стеклянный» фон тёмной темы: почти чёрный с мягкими оранжевыми пятнами света.
+/// Не анимируется — батарею не тратит. Полупрозрачные карточки поверх него выглядят как стекло.
+class GlassBackdrop extends StatelessWidget {
+  const GlassBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) => const IgnorePointer(
+        child: RepaintBoundary(child: CustomPaint(painter: _GlassBackdropPainter(), size: Size.infinite)),
+      );
+}
+
+class _GlassBackdropPainter extends CustomPainter {
+  const _GlassBackdropPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Offset.zero & size;
+    canvas.drawRect(r, Paint()..color = const Color(0xFF060607));
+    void glow(Offset c, double radius, Color color) {
+      canvas.drawCircle(
+        c,
+        radius,
+        Paint()
+          ..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: c, radius: radius)),
+      );
+    }
+
+    final w = size.width, h = size.height, m = math.max(w, h);
+    glow(Offset(w * 0.95, h * 0.08), m * 0.55, kAccent.withValues(alpha: 0.26));
+    glow(Offset(w * 0.05, h * 0.62), m * 0.5, const Color(0xFFFF5A1F).withValues(alpha: 0.16));
+    glow(Offset(w * 0.6, h * 1.02), m * 0.45, kOrange.withValues(alpha: 0.18));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

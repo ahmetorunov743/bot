@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import 'visuals.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -109,25 +111,29 @@ ThemeData buildTheme(Brightness b) {
     onMyBubble: kOnAccent,
     botBubble: dark ? const Color(0xFF1C1C1E) : Colors.white,
     muted: dark ? Colors.white54 : Colors.black45,
-    card: surface,
+    // Тёмная тема — «стекло»: полупрозрачные карточки поверх светящегося фона
+    card: dark ? const Color(0x17FFFFFF) : surface,
   );
   return ThemeData(
     useMaterial3: true,
     brightness: b,
     colorScheme: scheme,
     fontFamily: 'Roboto',
-    scaffoldBackgroundColor: bg,
+    // Тёмная тема: фон экрана прозрачный — под ним светящийся GlassBackdrop (его кладёт переход между экранами)
+    scaffoldBackgroundColor: dark ? Colors.transparent : bg,
     extensions: [k],
     splashFactory: NoSplash.splashFactory,
     appBarTheme: AppBarTheme(
-      backgroundColor: bg,
+      backgroundColor: dark ? Colors.transparent : bg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: true,
       foregroundColor: dark ? Colors.white : Colors.black,
     ),
-    drawerTheme: DrawerThemeData(backgroundColor: bg, surfaceTintColor: Colors.transparent),
+    drawerTheme: DrawerThemeData(backgroundColor: dark ? const Color(0xFC0D0D0F) : bg, surfaceTintColor: Colors.transparent),
+    dialogTheme: DialogThemeData(backgroundColor: surface, surfaceTintColor: Colors.transparent),
+    bottomSheetTheme: BottomSheetThemeData(backgroundColor: surface, surfaceTintColor: Colors.transparent),
     dividerTheme: DividerThemeData(color: dark ? Colors.white12 : Colors.black12, thickness: 0.5, space: 0.5),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccent : null),
@@ -135,11 +141,14 @@ ThemeData buildTheme(Brightness b) {
     ),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.android: FastPageTransitionsBuilder(),
+      TargetPlatform.linux: FastPageTransitionsBuilder(),
+      TargetPlatform.windows: FastPageTransitionsBuilder(),
+      TargetPlatform.macOS: FastPageTransitionsBuilder(),
       TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
     }),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: surface,
+      fillColor: dark ? const Color(0x1AFFFFFF) : surface,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
@@ -147,15 +156,28 @@ ThemeData buildTheme(Brightness b) {
       style: TextButton.styleFrom(foregroundColor: kAccent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
+    // Тёмная тема: главные кнопки — белые «таблетки», второстепенные — стеклянные
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: kAccent,
-        foregroundColor: kOnAccent,
+        backgroundColor: dark ? Colors.white : kAccent,
+        foregroundColor: dark ? const Color(0xFF0B0B0D) : kOnAccent,
+        disabledBackgroundColor: dark ? const Color(0x33FFFFFF) : null,
         minimumSize: const Size.fromHeight(50),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        shape: dark ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
       ),
     ),
+    outlinedButtonTheme: dark
+        ? OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              backgroundColor: const Color(0x14FFFFFF),
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Color(0x38FFFFFF)),
+              shape: const StadiumBorder(),
+            ),
+          )
+        : null,
+    cardTheme: dark ? const CardThemeData(color: Color(0x17FFFFFF), surfaceTintColor: Colors.transparent, elevation: 0) : null,
   );
 }
 
@@ -182,9 +204,15 @@ class IosSection extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text(header!.toUpperCase(), style: TextStyle(fontSize: 12.5, color: k.muted, letterSpacing: 0.3)),
           ),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Material(color: k.card, child: Column(children: items)),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Theme.of(context).brightness == Brightness.dark ? Border.all(color: const Color(0x24FFFFFF)) : null,
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Material(color: k.card, child: Column(children: items)),
+          ),
         ),
         if (footer != null)
           Padding(
@@ -237,11 +265,15 @@ class FastPageTransitionsBuilder extends PageTransitionsBuilder {
   Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
     final a = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    // Тёмная тема: у каждого экрана свой непрозрачный светящийся фон — экраны не просвечивают друг сквозь друга
+    final page = Theme.of(context).brightness == Brightness.dark
+        ? Stack(children: [const Positioned.fill(child: GlassBackdrop()), child])
+        : child;
     return FadeTransition(
       opacity: a,
       child: SlideTransition(
         position: Tween(begin: const Offset(0.06, 0), end: Offset.zero).animate(a),
-        child: child,
+        child: page,
       ),
     );
   }
