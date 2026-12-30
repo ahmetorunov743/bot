@@ -1,4 +1,5 @@
 // Этап 6.2: плагин «Почта» — подключение ящика (IMAP/SMTP), вкл/выкл, отключение.
+import 'glass.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -69,7 +70,7 @@ class _EmailPluginTileState extends State<EmailPluginTile> {
   }
 
   Future<void> _connect() async {
-    final ok = await showModalBottomSheet<bool>(
+    final ok = await showGlassSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -115,7 +116,7 @@ class _EmailPluginTileState extends State<EmailPluginTile> {
                   ),
       ),
       if (_connected && widget.pro)
-        IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить почту'), danger: true, onTap: _busy ? null : _disconnect),
+        IosTile(icon: Icons.link_off, color: kDanger, title: tr('Отключить почту'), danger: true, onTap: _busy ? null : _disconnect),
     ]);
   }
 }
@@ -244,7 +245,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
             ),
           if (_err != null) ...[
             const SizedBox(height: 6),
-            Text(_err!, style: const TextStyle(color: Colors.redAccent)),
+            Text(_err!, style: const TextStyle(color: kDanger)),
           ],
           const SizedBox(height: 12),
           SizedBox(

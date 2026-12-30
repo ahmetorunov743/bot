@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -78,7 +79,7 @@ class _RequestsPageState extends State<RequestsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
+        builder: (ctx, set) => GlassDialog(
           title: Text(tr('Новая заявка')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -135,7 +136,7 @@ class _RequestsPageState extends State<RequestsPage> {
     final reason = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Отклонить заявку?')),
         content: TextField(controller: reason, maxLength: 500, decoration: InputDecoration(labelText: tr('Причина (увидит автор)'))),
         actions: [
@@ -175,7 +176,7 @@ class _RequestsPageState extends State<RequestsPage> {
         if (st == 'rejected' && (r['reject_reason'] as String?)?.isNotEmpty == true)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(tr('Причина: {0}', [r['reject_reason'] as String]), style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+            child: Text(tr('Причина: {0}', [r['reject_reason'] as String]), style: const TextStyle(color: kDanger, fontSize: 13)),
           ),
         if ((r['warehouse_note'] as String?)?.isNotEmpty == true)
           Padding(
@@ -302,7 +303,7 @@ class _PayrollPageState extends State<PayrollPage> {
     final daily = TextEditingController(text: r['daily']?.toString() ?? '');
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Ставка: {0}', [(row['name'] as String).isEmpty ? row['email'] as String : row['name'] as String])),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: hourly, keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -624,7 +625,7 @@ class _DayReportPageState extends State<DayReportPage> {
                   ),
                   if ((dep['absent'] as List).isNotEmpty)
                     ListTile(
-                      leading: const Icon(Icons.person_off_outlined, color: Colors.redAccent),
+                      leading: const Icon(Icons.person_off_outlined, color: kDanger),
                       title: Text(tr('Не отметились')),
                       subtitle: Text((dep['absent'] as List).join(', ')),
                     ),

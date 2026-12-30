@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.7.9+28
+version: 0.8.0+29
 
 environment:
   sdk: ^3.9.2
@@ -61,6 +61,7 @@ dependencies:
   geolocator: ^14.0.2
   google_sign_in: ^7.2.0
   crypto: ^3.0.8
+  google_fonts: ^9.0.0
 
 dev_dependencies:
   flutter_test:
@@ -123,6 +124,10 @@ flutter:
         - asset: assets/fonts/Roboto-Regular.ttf
         - asset: assets/fonts/Roboto-Medium.ttf
           weight: 600
+    # Линейные иконки Phosphor (MIT) — шрифт напрямую, без пакета
+    - family: PhosphorRegular
+      fonts:
+        - asset: assets/fonts/Phosphor-Regular.ttf
 
 dependency_overrides:
   archive: ^4.0.10

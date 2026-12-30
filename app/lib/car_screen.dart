@@ -1,4 +1,5 @@
 // Этап 6.5: плагин «Диагностика машин» — режим автомеханика в чате + OBD2-сканер (Android, ELM327 по Bluetooth).
+import 'glass.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -136,7 +137,7 @@ class _CarScreenState extends State<CarScreen> {
   Future<void> _clear() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
+      builder: (c) => GlassDialog(
         title: Text(tr('Сбросить ошибки?')),
         content: Text(tr('Лампа «Check Engine» погаснет, а сохранённые данные об ошибках сотрутся. Если причина не устранена, ошибка вернётся. Не сбрасывай перед поездкой в сервис — мастеру эти данные нужны.')),
         actions: [
@@ -233,7 +234,7 @@ class _CarScreenState extends State<CarScreen> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                  child: Text(_error!, style: const TextStyle(color: kDanger)),
                 ),
               if (_connected == null) ...[
                 IosSection(
@@ -275,11 +276,11 @@ class _CarScreenState extends State<CarScreen> {
                 IosSection(header: tr('Ошибки'), children: [
                   IosTile(icon: Icons.search, color: const Color(0xFFFF9500), title: tr('Прочитать ошибки'), onTap: _busy || _liveOn ? null : _read),
                   if (_codes != null) ...[
-                    _codeChips(tr('Сохранённые (горит Check Engine)'), _codes!.stored, Colors.redAccent),
+                    _codeChips(tr('Сохранённые (горит Check Engine)'), _codes!.stored, kDanger),
                     _codeChips(tr('Ожидающие (появились недавно)'), _codes!.pending, Colors.orangeAccent),
                     if (_codes!.permanent.isNotEmpty) _codeChips(tr('Постоянные (сбросом не убрать)'), _codes!.permanent, Colors.purpleAccent),
                     const SizedBox(height: 8),
-                    IosTile(icon: Icons.delete_sweep, color: Colors.redAccent, title: tr('Сбросить ошибки'), danger: true, onTap: _busy || _liveOn ? null : _clear),
+                    IosTile(icon: Icons.delete_sweep, color: kDanger, title: tr('Сбросить ошибки'), danger: true, onTap: _busy || _liveOn ? null : _clear),
                   ],
                 ]),
                 IosSection(header: tr('Датчики'), children: [

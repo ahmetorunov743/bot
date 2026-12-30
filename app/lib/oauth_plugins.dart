@@ -131,7 +131,7 @@ class _OAuthPluginTileState extends State<OAuthPluginTile> with WidgetsBindingOb
                       ),
       ),
       if (_connected && widget.pro)
-        IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить {0}', [widget.title]), danger: true, onTap: _busy ? null : _disconnect),
+        IosTile(icon: Icons.link_off, color: kDanger, title: tr('Отключить {0}', [widget.title]), danger: true, onTap: _busy ? null : _disconnect),
     ]);
   }
 }

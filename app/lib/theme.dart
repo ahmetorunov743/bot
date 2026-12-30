@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'visuals.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Цветовая тема (палитра). Акцент — только на главных элементах: отправка, «купить», активное.
@@ -14,6 +15,8 @@ class KPalette {
 }
 
 const kPalettes = <KPalette>[
+  // Фирменная Kimaro: мягкий янтарь, без резких цветов (по умолчанию)
+  KPalette('kimaro', 'Kimaro', Color(0xFFE8A86B), Color(0xFFB87442)),
   KPalette('orange', 'Оранжевая', Color(0xFFFF7A00), Color(0xFFFF4D2E)),
   KPalette('amber', 'Янтарная', Color(0xFFFFB300), Color(0xFFFF7A00)),
   KPalette('red', 'Красная', Color(0xFFFF453A), Color(0xFFFF2D55)),
@@ -24,13 +27,19 @@ const kPalettes = <KPalette>[
   KPalette('green', 'Зелёная', Color(0xFF30D158), Color(0xFF30B0C7)),
 ];
 
-/// Выбранная палитра; по умолчанию ярко-оранжевая. Хранится на устройстве.
+/// Выбранная палитра; по умолчанию фирменная Kimaro. Хранится на устройстве.
 final palette = ValueNotifier<KPalette>(kPalettes.first);
 const _paletteKey = 'palette';
 
 Future<void> loadPalette() async {
   try {
-    final v = (await SharedPreferences.getInstance()).getString(_paletteKey);
+    final prefs = await SharedPreferences.getInstance();
+    var v = prefs.getString(_paletteKey);
+    // Старое значение по умолчанию (ярко-оранжевая) переводим на новую фирменную — один раз
+    if (prefs.getBool('palette_v2') != true) {
+      if (v == null || v == 'orange') v = 'kimaro';
+      await prefs.setBool('palette_v2', true);
+    }
     palette.value = kPalettes.firstWhere((p) => p.id == v, orElse: () => kPalettes.first);
   } catch (_) {}
 }
@@ -44,10 +53,25 @@ Future<void> setPalette(KPalette p) async {
 
 Color get kAccent => palette.value.accent;
 Color get kOrange => palette.value.second;
-/// Цвет текста/иконок поверх акцента: на светлых акцентах — чёрный, на тёмных — белый
-Color get kOnAccent => kAccent.computeLuminance() > 0.35 ? Colors.black : Colors.white;
+/// Цвет текста/иконок поверх акцента: на светлых акцентах — тёмный, на тёмных — белый
+Color get kOnAccent => kAccent.computeLuminance() > 0.35 ? const Color(0xFF1C130B) : Colors.white;
+/// Тёмный тон акцента — подложки активных элементов (у Kimaro — тёмный янтарь #8C5A33)
+Color get kAccentDeep => palette.value.id == 'kimaro' ? const Color(0xFF8C5A33) : Color.lerp(kAccent, Colors.black, 0.45)!;
 
-/// Тема: системная / светлая / тёмная. Хранится локально на устройстве.
+// Базовые цвета дизайна Kimaro
+const kBgDark = Color(0xFF0E0E10); // графит, не чистый чёрный
+const kTextMain = Color(0xFFEDEDEF);
+const kTextMuted = Color(0xFF8E8E93);
+const kDanger = Color(0xFFF0736B); // только «Удалить» и «Выйти»
+const kGlassFill = Color(0x9E17171C); // rgba(23,23,28,0.62)
+const kGlassBorder = Color(0x1AFFFFFF); // белый 10%
+const kHairline = Color(0x12FFFFFF); // разделители 7%
+
+/// Плавные углы как в iOS (суперэллипс) — везде вместо обычных скруглений
+OutlinedBorder smooth(double r, {BorderSide side = BorderSide.none}) =>
+    RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(r), side: side);
+
+/// Тема: системная (по умолчанию) / светлая / тёмная. Хранится локально на устройстве.
 final themeMode = ValueNotifier<ThemeMode>(ThemeMode.system);
 const _themeKey = 'theme_mode';
 
@@ -94,50 +118,120 @@ class KColors extends ThemeExtension<KColors> {
   }
 }
 
+// ---------- Вид: шрифт и размер текста (раздел «Вид» в настройках) ----------
+/// Шрифты на выбор (все с кириллицей). 'system' — встроенный Roboto.
+const kFonts = <String, String>{
+  'system': 'Системный',
+  'Inter': 'Inter',
+  'Manrope': 'Manrope',
+  'Montserrat': 'Montserrat',
+  'Nunito': 'Nunito',
+  'Rubik': 'Rubik',
+};
+final fontChoice = ValueNotifier<String>('system');
+final textScale = ValueNotifier<double>(1.0); // 0.85 … 1.3
+
+Future<void> loadAppearance() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final f = p.getString('font');
+    if (f != null && kFonts.containsKey(f)) fontChoice.value = f;
+    final t = p.getDouble('text_scale');
+    if (t != null) textScale.value = t.clamp(0.85, 1.3);
+  } catch (_) {}
+}
+
+Future<void> setFont(String f) async {
+  fontChoice.value = f;
+  try {
+    await (await SharedPreferences.getInstance()).setString('font', f);
+  } catch (_) {}
+}
+
+Future<void> setTextScale(double v) async {
+  textScale.value = v.clamp(0.85, 1.3);
+  try {
+    await (await SharedPreferences.getInstance()).setDouble('text_scale', textScale.value);
+  } catch (_) {}
+}
+
 ThemeData buildTheme(Brightness b) {
   final dark = b == Brightness.dark;
-  final bg = dark ? const Color(0xFF000000) : const Color(0xFFF2F2F7); // как в iOS
-  final surface = dark ? const Color(0xFF1C1C1E) : Colors.white;
+  final bg = dark ? kBgDark : const Color(0xFFF2F2F7); // графит / как в iOS
+  final surface = dark ? const Color(0xFF1A1A1F) : Colors.white;
+  final text = dark ? kTextMain : const Color(0xFF1C1C1E);
+  final muted = dark ? kTextMuted : const Color(0xFF6E6E73);
   final scheme = ColorScheme.fromSeed(
     seedColor: kAccent,
     brightness: b,
     primary: kAccent,
     onPrimary: kOnAccent,
-    secondary: kOrange,
+    secondary: kAccentDeep,
     surface: surface,
+    onSurface: text,
+    error: kDanger,
   );
   final k = KColors(
-    myBubble: kAccent,
-    onMyBubble: kOnAccent,
-    botBubble: dark ? const Color(0xFF1C1C1E) : Colors.white,
-    muted: dark ? Colors.white54 : Colors.black45,
-    // Тёмная тема — «стекло»: полупрозрачные карточки поверх светящегося фона
-    card: dark ? const Color(0x17FFFFFF) : surface,
+    myBubble: dark ? kAccentDeep : kAccent,
+    onMyBubble: dark ? kTextMain : kOnAccent,
+    botBubble: dark ? const Color(0x14FFFFFF) : Colors.white,
+    muted: muted,
+    // Тёмная тема — «стекло»: полупрозрачные карточки поверх графита с тёплым свечением
+    card: dark ? const Color(0x12FFFFFF) : surface,
   );
+  final base = ThemeData(brightness: b, useMaterial3: true).textTheme.apply(bodyColor: text, displayColor: text);
+  final font = fontChoice.value;
+  final family = font == 'system' ? 'Roboto' : GoogleFonts.getFont(font).fontFamily;
+  final textTheme = base.apply(fontFamily: family);
   return ThemeData(
     useMaterial3: true,
     brightness: b,
     colorScheme: scheme,
-    fontFamily: 'Roboto',
-    // Тёмная тема: фон экрана прозрачный — под ним светящийся GlassBackdrop (его кладёт переход между экранами)
+    fontFamily: family,
+    textTheme: textTheme,
+    // Тёмная тема: фон экрана прозрачный — под ним GlassBackdrop (его кладёт переход между экранами)
     scaffoldBackgroundColor: dark ? Colors.transparent : bg,
     extensions: [k],
     splashFactory: NoSplash.splashFactory,
+    iconTheme: IconThemeData(color: text),
     appBarTheme: AppBarTheme(
       backgroundColor: dark ? Colors.transparent : bg,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: true,
-      foregroundColor: dark ? Colors.white : Colors.black,
+      foregroundColor: text,
     ),
-    drawerTheme: DrawerThemeData(backgroundColor: dark ? const Color(0xFC0D0D0F) : bg, surfaceTintColor: Colors.transparent),
-    dialogTheme: DialogThemeData(backgroundColor: surface, surfaceTintColor: Colors.transparent),
-    bottomSheetTheme: BottomSheetThemeData(backgroundColor: surface, surfaceTintColor: Colors.transparent),
-    dividerTheme: DividerThemeData(color: dark ? Colors.white12 : Colors.black12, thickness: 0.5, space: 0.5),
+    drawerTheme: DrawerThemeData(
+      backgroundColor: dark ? const Color(0xF2121216) : bg,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(28))),
+    ),
+    // Диалоги и шторки рисуются стеклом (glass.dart); здесь — запасной вид
+    dialogTheme: DialogThemeData(backgroundColor: dark ? kGlassFill : surface, surfaceTintColor: Colors.transparent, shape: smooth(28)),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: dark ? kGlassFill : surface,
+      surfaceTintColor: Colors.transparent,
+      shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(40))),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: dark ? const Color(0xF017171C) : surface,
+      surfaceTintColor: Colors.transparent,
+      shape: smooth(28, side: dark ? const BorderSide(color: kGlassBorder) : BorderSide.none),
+      textStyle: TextStyle(fontSize: 16, color: text),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: dark ? const Color(0xF0222228) : const Color(0xFF2C2C2E),
+      contentTextStyle: const TextStyle(color: kTextMain, fontSize: 15),
+      shape: smooth(20),
+    ),
+    listTileTheme: ListTileThemeData(shape: smooth(20), iconColor: muted),
+    dividerTheme: DividerThemeData(color: dark ? kHairline : Colors.black12, thickness: 0.5, space: 0.5),
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccent : null),
-      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : null),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccentDeep : null),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? kAccent : null),
+      trackOutlineColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.transparent : null),
     ),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {
       TargetPlatform.android: FastPageTransitionsBuilder(),
@@ -148,36 +242,55 @@ ThemeData buildTheme(Brightness b) {
     }),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: dark ? const Color(0x1AFFFFFF) : surface,
+      fillColor: dark ? const Color(0x14FFFFFF) : surface,
+      hintStyle: TextStyle(color: muted),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(foregroundColor: kAccent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+      style: TextButton.styleFrom(foregroundColor: kAccent, shape: smooth(16)),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
-    // Тёмная тема: главные кнопки — белые «таблетки», второстепенные — стеклянные
+    // Главные кнопки: градиент от светлого янтаря к тёмному (сверху вниз)
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: dark ? Colors.white : kAccent,
-        foregroundColor: dark ? const Color(0xFF0B0B0D) : kOnAccent,
-        disabledBackgroundColor: dark ? const Color(0x33FFFFFF) : null,
+        backgroundColor: Colors.transparent,
+        foregroundColor: kOnAccent,
+        disabledBackgroundColor: dark ? const Color(0x1FFFFFFF) : Colors.black12,
         minimumSize: const Size.fromHeight(50),
-        shape: dark ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        shape: const StadiumBorder(),
         textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+      ).copyWith(
+        backgroundBuilder: (context, states, child) {
+          if (states.contains(WidgetState.disabled)) return child ?? const SizedBox();
+          return DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: const StadiumBorder(),
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [kAccent, kOrange]),
+            ),
+            child: child,
+          );
+        },
       ),
     ),
-    outlinedButtonTheme: dark
-        ? OutlinedButtonThemeData(
-            style: OutlinedButton.styleFrom(
-              backgroundColor: const Color(0x14FFFFFF),
-              foregroundColor: Colors.white,
-              side: const BorderSide(color: Color(0x38FFFFFF)),
-              shape: const StadiumBorder(),
-            ),
-          )
-        : null,
-    cardTheme: dark ? const CardThemeData(color: Color(0x17FFFFFF), surfaceTintColor: Colors.transparent, elevation: 0) : null,
+    // Второстепенные кнопки — стеклянные
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: dark ? const Color(0x12FFFFFF) : null,
+        foregroundColor: text,
+        side: BorderSide(color: dark ? const Color(0x2EFFFFFF) : Colors.black12),
+        shape: const StadiumBorder(),
+      ),
+    ),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: smooth(16))),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        selectedBackgroundColor: kAccentDeep.withValues(alpha: dark ? 0.55 : 0.25),
+        selectedForegroundColor: dark ? kAccent : text,
+        side: BorderSide(color: dark ? const Color(0x24FFFFFF) : Colors.black12),
+      ),
+    ),
+    cardTheme: CardThemeData(color: dark ? const Color(0x12FFFFFF) : surface, surfaceTintColor: Colors.transparent, elevation: 0, shape: smooth(20)),
   );
 }
 
@@ -194,7 +307,7 @@ class IosSection extends StatelessWidget {
     final items = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       items.add(children[i]);
-      if (i < children.length - 1) items.add(const Padding(padding: EdgeInsets.only(left: 54), child: Divider()));
+      if (i < children.length - 1) items.add(const Padding(padding: EdgeInsets.only(left: 58), child: Divider()));
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -204,13 +317,13 @@ class IosSection extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: Text(header!.toUpperCase(), style: TextStyle(fontSize: 12.5, color: k.muted, letterSpacing: 0.3)),
           ),
+        // Плавные углы как в iOS (суперэллипс), тонкая стеклянная обводка
         Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Theme.of(context).brightness == Brightness.dark ? Border.all(color: const Color(0x24FFFFFF)) : null,
+          decoration: ShapeDecoration(
+            shape: smooth(20, side: Theme.of(context).brightness == Brightness.dark ? const BorderSide(color: kGlassBorder) : BorderSide.none),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+          child: ClipRSuperellipse(
+            borderRadius: BorderRadius.circular(20),
             child: Material(color: k.card, child: Column(children: items)),
           ),
         ),
@@ -245,7 +358,7 @@ class IosTile extends StatelessWidget {
         decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(7)),
         child: Icon(icon, size: 18, color: Colors.white),
       ),
-      title: Text(title, style: TextStyle(fontSize: 16, color: danger ? Colors.redAccent : null)),
+      title: Text(title, style: TextStyle(fontSize: 16, color: danger ? kDanger : null)),
       subtitle: subtitle == null ? null : Text(subtitle!, style: TextStyle(color: KColors.of(context).muted)),
       trailing: trailing ?? (onTap != null ? Icon(Icons.chevron_right, color: KColors.of(context).muted) : null),
     );

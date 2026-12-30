@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -151,7 +152,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Подписка {0}', [p.title])),
         content: Text(Billing.supported
             ? tr('Google Play сейчас недоступен на этом телефоне. Проверь, что Play Маркет установлен и ты в него вошёл, и попробуй ещё раз.')
@@ -545,7 +546,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             Text(body, style: TextStyle(color: k.muted, height: 1.4)),
           ]),
         );
-    await showModalBottomSheet<void>(
+    await showGlassSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -571,7 +572,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     var members = (existing?['members'] as num?)?.toInt() ?? 0;
     final period = existing == null ? _period : ((existing['interval'] as String?) ?? 'month');
     var busy = false;
-    await showModalBottomSheet<void>(
+    await showGlassSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -625,7 +626,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                           // Главный подтверждает новую сумму
                           final ok = await showDialog<bool>(
                             context: ctx,
-                            builder: (d) => AlertDialog(
+                            builder: (d) => GlassDialog(
                               title: Text(tr('Подтвердить изменение?')),
                               content: Text(tr('Директоров: {0}, исполнителей: {1}. Новая сумма: {2}.', [directors, members, _usd(sum)])),
                               actions: [
@@ -674,27 +675,26 @@ class GlassCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final r = BorderRadius.circular(22);
     return Padding(
       padding: margin ?? EdgeInsets.zero,
-      child: ClipRRect(
-        borderRadius: r,
+      child: ClipRSuperellipse(
+        borderRadius: BorderRadius.circular(26),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+          filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
           child: Container(
             padding: padding,
-            decoration: BoxDecoration(
-              borderRadius: r,
+            decoration: ShapeDecoration(
+              shape: smooth(26,
+                  side: BorderSide(
+                    color: highlight ? kAccent : (dark ? kGlassBorder : Colors.black.withValues(alpha: 0.06)),
+                    width: highlight ? 1.4 : 1,
+                  )),
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: dark
-                    ? [Colors.white.withValues(alpha: 0.11), Colors.white.withValues(alpha: 0.03)]
+                    ? [Colors.white.withValues(alpha: 0.09), Colors.white.withValues(alpha: 0.025)]
                     : [Colors.white.withValues(alpha: 0.75), Colors.white.withValues(alpha: 0.45)],
-              ),
-              border: Border.all(
-                color: highlight ? kAccent : (dark ? Colors.white.withValues(alpha: 0.16) : Colors.black.withValues(alpha: 0.06)),
-                width: highlight ? 1.6 : 1,
               ),
             ),
             child: child,

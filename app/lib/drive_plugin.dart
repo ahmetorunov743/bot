@@ -150,7 +150,7 @@ class _DrivePluginTileState extends State<DrivePluginTile> with WidgetsBindingOb
       ),
       if (_connected && widget.pro) ...[
         IosTile(icon: Icons.folder_open, color: const Color(0xFF1FA463), title: tr('Выбрать файлы'), onTap: _busy ? null : _pick),
-        IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить Google Диск'), danger: true, onTap: _busy ? null : _disconnect),
+        IosTile(icon: Icons.link_off, color: kDanger, title: tr('Отключить Google Диск'), danger: true, onTap: _busy ? null : _disconnect),
       ],
     ]);
   }

@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -285,7 +286,7 @@ class _CodeScreenState extends State<CodeScreen> {
     final c = TextEditingController(text: initial);
     return showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(title),
         content: TextField(controller: c, autofocus: true, decoration: InputDecoration(hintText: hint), onSubmitted: (v) => Navigator.pop(ctx, v)),
         actions: [
@@ -522,7 +523,7 @@ class _CodeScreenState extends State<CodeScreen> {
     if (!mounted) return;
     final yes = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Kimaro хочет выполнить действие')),
         content: SingleChildScrollView(child: SelectableText(st['summary'].toString())),
         actions: [
@@ -570,12 +571,12 @@ class _CodeScreenState extends State<CodeScreen> {
         if (p == null) return;
         final ok = await showDialog<bool>(
           context: context,
-          builder: (ctx) => AlertDialog(
+          builder: (ctx) => GlassDialog(
             title: Text(tr('Удалить проект «{0}»?', [p.name])),
             content: Text(tr('Файлы удалятся с этого устройства. Скачай ZIP, если они ещё нужны.')),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
-              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить'), style: const TextStyle(color: Colors.redAccent))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить'), style: const TextStyle(color: kDanger))),
             ],
           ),
         );
@@ -691,29 +692,30 @@ class _CodeScreenState extends State<CodeScreen> {
         title: Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(child: Text(_p?.name ?? 'Kimaro Код', overflow: TextOverflow.ellipsis)),
           if (_projects.length > 1)
-            PopupMenuButton<CodeProject>(
+            GlassMenuButton<CodeProject>(
               icon: const Icon(Icons.expand_more),
               tooltip: tr('Проекты'),
               onSelected: (p) => setState(() => _select(p)),
-              itemBuilder: (_) => [for (final p in _projects) PopupMenuItem(value: p, child: Text(p.name))],
+              items: () => [for (final p in _projects) GlassMenuItem(p, p.name)],
             ),
         ]),
         actions: [
           if (_ghBusy) const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
           InfoButton('Kimaro Код',
               tr('Kimaro Код — напарник-программист. Открой свои файлы или ZIP проекта, опиши задачу в чате — Kimaro прочитает проект, напишет или исправит код и сразу внесёт изменения в файлы. Любое изменение можно отменить. Файлы хранятся на этом устройстве, готовый проект скачивается ZIP-архивом.')),
-          PopupMenuButton<String>(
+          GlassMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
             onSelected: _projectMenu,
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'new', child: Text(tr('Новый проект'))),
-              PopupMenuItem(value: 'files', child: Text(tr('Открыть файлы'))),
-              PopupMenuItem(value: 'zip', child: Text(tr('Открыть ZIP'))),
-              PopupMenuItem(value: 'gh_open', child: Text(tr('Открыть из GitHub'))),
+            items: () => [
+              GlassMenuItem('new', tr('Новый проект'), icon: Icons.add),
+              GlassMenuItem('files', tr('Открыть файлы'), icon: Icons.folder_open_outlined),
+              GlassMenuItem('zip', tr('Открыть ZIP'), icon: Icons.archive_outlined),
+              GlassMenuItem('gh_open', tr('Открыть из GitHub'), icon: Icons.download_outlined),
               if (_p != null) ...[
-                PopupMenuItem(value: 'gh_push', child: Text(tr('Отправить в GitHub'))),
-                PopupMenuItem(value: 'export', child: Text(tr('Скачать ZIP'))),
-                PopupMenuItem(value: 'rename', child: Text(tr('Переименовать'))),
-                PopupMenuItem(value: 'delete', child: Text(tr('Удалить проект'), style: const TextStyle(color: Colors.redAccent))),
+                GlassMenuItem('gh_push', tr('Отправить в GitHub'), icon: Icons.upload_outlined),
+                GlassMenuItem('export', tr('Скачать ZIP'), icon: Icons.file_download_outlined),
+                GlassMenuItem('rename', tr('Переименовать'), icon: Icons.edit_outlined),
+                GlassMenuItem('delete', tr('Удалить проект'), icon: Icons.delete_outline, danger: true),
               ],
             ],
           ),
@@ -829,12 +831,12 @@ class _CodeScreenState extends State<CodeScreen> {
                 _openFile(path);
                 _tab = 1;
               }),
-              trailing: PopupMenuButton<String>(
+              trailing: GlassMenuButton<String>(
                 icon: Icon(Icons.more_horiz, size: 18, color: c.muted),
                 onSelected: (a) => _fileMenu(path, a),
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: 'rename', child: Text(tr('Переименовать'))),
-                  PopupMenuItem(value: 'delete', child: Text(tr('Удалить'), style: const TextStyle(color: Colors.redAccent))),
+                items: () => [
+                  GlassMenuItem('rename', tr('Переименовать'), icon: Icons.edit_outlined),
+                  GlassMenuItem('delete', tr('Удалить'), icon: Icons.delete_outline, danger: true),
                 ],
               ),
             );

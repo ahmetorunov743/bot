@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -395,7 +396,7 @@ class _BusinessScreenState extends State<BusinessScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
+        builder: (ctx, set) => GlassDialog(
           title: Text(dept == null ? tr('Новый отдел') : tr('Отдел')),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(controller: name, maxLength: 60, autofocus: true, decoration: InputDecoration(labelText: tr('Название'))),
@@ -413,7 +414,7 @@ class _BusinessScreenState extends State<BusinessScreen> {
                   Navigator.pop(ctx, false);
                   await _run('dept_delete', {'id': dept['id']}, ok: tr('Отдел удалён'));
                 },
-                child: Text(tr('Удалить'), style: const TextStyle(color: Colors.redAccent)),
+                child: Text(tr('Удалить'), style: const TextStyle(color: kDanger)),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Сохранить'))),
@@ -432,7 +433,7 @@ class _BusinessScreenState extends State<BusinessScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
+        builder: (ctx, set) => GlassDialog(
           title: Text(person == null ? tr('Пригласить') : tr('Сотрудник')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -465,7 +466,7 @@ class _BusinessScreenState extends State<BusinessScreen> {
                   Navigator.pop(ctx, false);
                   await _run('member_remove', {'id': person['id']}, ok: tr('Сотрудник убран'));
                 },
-                child: Text(tr('Убрать'), style: const TextStyle(color: Colors.redAccent)),
+                child: Text(tr('Убрать'), style: const TextStyle(color: kDanger)),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(person == null ? tr('Пригласить') : tr('Сохранить'))),
@@ -505,7 +506,7 @@ class _BusinessScreenState extends State<BusinessScreen> {
     if (pick == null || !mounted) return;
     final sure = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Передать роль главного?')),
         content: Text(tr('Ты станешь генеральным директором. Создавать отделы и раздавать роли будет {0}.', [pick['email'] as String])),
         actions: [
@@ -598,7 +599,7 @@ class _BusinessPanelState extends State<BusinessPanel> {
               width: 13,
               height: 13,
               decoration: BoxDecoration(
-                color: onShift ? Colors.green.shade400 : missing ? Colors.redAccent : Colors.grey,
+                color: onShift ? Colors.green.shade400 : missing ? kDanger : Colors.grey,
                 shape: BoxShape.circle,
                 border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
               ),
@@ -606,7 +607,7 @@ class _BusinessPanelState extends State<BusinessPanel> {
           ),
       ]),
       title: Text(name),
-      subtitle: sub.isEmpty ? null : Text(sub, style: missing ? const TextStyle(color: Colors.redAccent) : null),
+      subtitle: sub.isEmpty ? null : Text(sub, style: missing ? const TextStyle(color: kDanger) : null),
       trailing: widget.owner && p['role'] != 'owner'
           ? IconButton(icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _screen?.editPerson(Map<String, dynamic>.from(p)))
           : canOpen ? const Icon(Icons.chevron_right) : null,

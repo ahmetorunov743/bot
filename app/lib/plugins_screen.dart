@@ -141,7 +141,7 @@ class _PluginsScreenState extends State<PluginsScreen> with WidgetsBindingObserv
                     ),
         ),
         if (_connected)
-          IosTile(icon: Icons.link_off, color: Colors.redAccent, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
+          IosTile(icon: Icons.link_off, color: kDanger, title: tr('Отключить GitHub'), danger: true, onTap: _busy ? null : _disconnect),
       ]);
 
   @override

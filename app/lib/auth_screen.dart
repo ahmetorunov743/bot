@@ -211,7 +211,8 @@ class _AuthScreenState extends State<AuthScreen> {
     }
     setState(() => _busy = true);
     try {
-      await supa.auth.resetPasswordForEmail(e, redirectTo: _redirect);
+      // В приложении ссылка из письма открывает само приложение, на сайте — сайт
+      await supa.auth.resetPasswordForEmail(e, redirectTo: kIsWeb ? _redirect : _appRedirect);
     } catch (_) {/* не палим, есть ли такой аккаунт */}
     if (mounted) {
       setState(() {
@@ -312,7 +313,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
-                      child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                      child: Text(_error!, style: const TextStyle(color: kDanger)),
                     ),
                   if (_info != null)
                     Padding(

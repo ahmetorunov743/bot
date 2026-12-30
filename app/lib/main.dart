@@ -7,8 +7,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'business_data.dart';
 import 'auth_screen.dart';
+import 'new_password_screen.dart';
 import 'billing.dart';
-import 'chat_screen.dart';
+import 'home_shell.dart';
 import 'config.dart';
 import 'onboarding_screen.dart';
 import 'theme.dart';
@@ -20,6 +21,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadThemeMode();
   await loadPalette();
+  await loadAppearance();
   await loadLang();
   // Сессия сохраняется на устройстве (на вебе — в localStorage) и сама обновляется
   await Supabase.initialize(url: supabaseUrl, publishableKey: supabaseAnonKey);
@@ -29,6 +31,9 @@ Future<void> main() async {
 }
 
 final supa = Supabase.instance.client;
+
+/// Корневой навигатор: нужен, чтобы открыть экран нового пароля из обработчика входа
+final appNavigator = GlobalKey<NavigatorState>();
 
 class KoreshApp extends StatelessWidget {
   const KoreshApp({super.key});
@@ -41,7 +46,11 @@ class KoreshApp extends StatelessWidget {
       valueListenable: themeMode,
       builder: (_, mode, __) => ValueListenableBuilder<KPalette>(
       valueListenable: palette,
-      builder: (_, pal, __) => MaterialApp(
+      builder: (_, pal, __) => ValueListenableBuilder<String>(
+      valueListenable: fontChoice,
+      builder: (_, font, __) => ValueListenableBuilder<double>(
+      valueListenable: textScale,
+      builder: (_, scale, __) => MaterialApp(
         key: ValueKey(lang),
         title: 'Kimaro',
         locale: Locale(lang),
@@ -51,9 +60,20 @@ class KoreshApp extends StatelessWidget {
         themeMode: mode,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        navigatorKey: appNavigator,
         home: const StartGate(),
         // Проверка обновлений над всеми экранами (update_gate.dart)
-        builder: (context, child) => UpdateGate(child: child ?? const SizedBox()),
+        // Размер текста из раздела «Вид» (поверх системного)
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          final sys = mq.textScaler.scale(1.0);
+          return MediaQuery(
+            data: mq.copyWith(textScaler: TextScaler.linear((sys * scale).clamp(0.8, 1.6))),
+            child: UpdateGate(child: child ?? const SizedBox()),
+          );
+        },
+      ),
+      ),
       ),
       ),
       ),
@@ -81,6 +101,13 @@ class _StartGateState extends State<StartGate> {
     _sub = supa.auth.onAuthStateChange.listen((s) {
       if (s.event == AuthChangeEvent.tokenRefreshed) return;
       _apply(s.session);
+      // Пришёл по ссылке «Сбросить пароль» из письма — сразу просим придумать новый
+      if (s.event == AuthChangeEvent.passwordRecovery) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = appNavigator.currentContext;
+          if (ctx != null) Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => const NewPasswordScreen()));
+        });
+      }
     });
   }
 
@@ -151,7 +178,7 @@ class _StartGateState extends State<StartGate> {
         }
         if (!snap.hasData) return const Scaffold(body: Center(child: KoreshOrb(size: 72)));
         return snap.data!
-            ? ChatScreen(key: ValueKey('chat-$_uid'))
+            ? HomeShell(key: ValueKey('home-$_uid'))
             : OnboardingScreen(onDone: () {
             SharedPreferences.getInstance().then((p) => p.setBool('has_profile_$_uid', true));
             setState(() => _profile = Future.value(true));

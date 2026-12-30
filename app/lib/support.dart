@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'package:flutter/material.dart';
 
 import 'main.dart';
@@ -27,7 +28,7 @@ Future<void> showSupportSheet(BuildContext context, {int? messageId, String? cat
   final comment = TextEditingController();
   bool sending = false;
   final messenger = ScaffoldMessenger.of(context);
-  await showModalBottomSheet(
+  await showGlassSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,

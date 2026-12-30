@@ -1,3 +1,5 @@
+import 'appearance_screen.dart';
+import 'glass.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -110,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _pickLang() async {
-    final code = await showModalBottomSheet<String>(
+    final code = await showGlassSheet<String>(
       context: context,
       showDragHandle: true,
       builder: (c) => SafeArea(
@@ -259,12 +261,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<bool> _confirm(String title, String body, String yes) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(title),
         content: Text(body),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(yes, style: const TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(yes, style: const TextStyle(color: kDanger))),
         ],
       ),
     );
@@ -302,64 +304,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {
       _snack(tr('Не получилось удалить. Попробуй позже.'));
     }
-  }
-
-  /// 8 цветовых тем: кружки, выбранный — с галочкой
-  Widget _palettePicker() {
-    return ValueListenableBuilder<KPalette>(
-      valueListenable: palette,
-      builder: (_, cur, __) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(tr('Цвет: {0}', [tr(cur.name)]), style: TextStyle(color: KColors.of(context).muted, fontSize: 13)),
-          const SizedBox(height: 10),
-          Wrap(spacing: 12, runSpacing: 12, children: [
-            for (final p in kPalettes)
-              Semantics(
-                button: true,
-                selected: p.id == cur.id,
-                label: tr(p.name),
-                child: GestureDetector(
-                  onTap: () => setPalette(p),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(colors: [p.accent, p.second], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                      border: Border.all(color: p.id == cur.id ? Theme.of(context).colorScheme.onSurface : Colors.transparent, width: 2.5),
-                    ),
-                    child: p.id == cur.id ? Icon(Icons.check, size: 20, color: p.accent.computeLuminance() > 0.35 ? Colors.black : Colors.white) : null,
-                  ),
-                ),
-              ),
-          ]),
-        ]),
-      ),
-    );
-  }
-
-  Widget _themePicker() {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeMode,
-      builder: (_, mode, __) => Padding(
-        padding: const EdgeInsets.all(12),
-        child: SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<ThemeMode>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(value: ThemeMode.system, label: Text(tr('Системная')), icon: Icon(Icons.brightness_auto_outlined)),
-              ButtonSegment(value: ThemeMode.light, label: Text(tr('Светлая')), icon: Icon(Icons.light_mode_outlined)),
-              ButtonSegment(value: ThemeMode.dark, label: Text(tr('Тёмная')), icon: Icon(Icons.dark_mode_outlined)),
-            ],
-            selected: {mode},
-            onSelectionChanged: (s) => setThemeMode(s.first),
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -459,8 +403,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [_modelPicker()],
                 ),
                 IosSection(header: tr('Оформление'), children: [
-                  _themePicker(),
-                  _palettePicker(),
+                  IosTile(
+                    icon: Icons.palette_outlined,
+                    color: kAccentDeep,
+                    title: tr('Вид'),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AppearanceScreen())),
+                  ),
                   IosTile(
                     icon: Icons.language,
                     color: const Color(0xFF007AFF),
@@ -483,14 +431,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 IosSection(header: tr('Данные'), children: [
                   IosTile(icon: Icons.delete_sweep, color: Colors.orange, title: tr('Стереть переписку'), onTap: _clear),
                   IosTile(icon: Icons.logout, color: Colors.grey, title: tr('Выйти из аккаунта'), onTap: _logout),
-                  IosTile(icon: Icons.person_remove, color: Colors.redAccent, title: tr('Удалить аккаунт'), danger: true, onTap: _deleteAccount),
+                  IosTile(icon: Icons.person_remove, color: kDanger, title: tr('Удалить аккаунт'), danger: true, onTap: _deleteAccount),
                 ]),
                 const SizedBox(height: 8),
                 Center(
                   child: Column(children: [
                     const OrvenaLogo(size: 26),
                     const SizedBox(height: 8),
-                    Text(tr('Кореш с района'), style: TextStyle(color: k.muted, fontWeight: FontWeight.w600)),
+                    Text('Kimaro', style: TextStyle(color: k.muted, fontWeight: FontWeight.w600)),
                     Text(tr('{0}-версия {1}', [appChannel, appVersion]), style: TextStyle(color: k.muted, fontSize: 13)),
                     Text('© 2026 Orvena Digital', style: TextStyle(color: k.muted, fontSize: 12)),
                     const SizedBox(height: 32),

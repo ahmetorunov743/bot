@@ -1,7 +1,9 @@
+import 'glass.dart';
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'icons.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -94,7 +96,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final k = KColors.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(tr('Проекты'), style: const TextStyle(fontWeight: FontWeight.w600))),
-      floatingActionButton: FloatingActionButton.extended(onPressed: _create, icon: const Icon(Icons.add), label: Text(tr('Новый проект'))),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _create,
+        backgroundColor: kAccentDeep,
+        foregroundColor: kTextMain,
+        shape: const StadiumBorder(),
+        icon: const Icon(PhosphorIconsRegular.plus),
+        label: Text(tr('Новый проект')),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -102,7 +111,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 96), children: [
                 Container(
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(18)),
+                  decoration: ShapeDecoration(color: k.card, shape: smooth(22, side: const BorderSide(color: kGlassBorder))),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Text('🤝', style: TextStyle(fontSize: 26)),
                     const SizedBox(width: 12),
@@ -125,24 +134,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                     padding: const EdgeInsets.only(top: 40),
                     child: Center(child: Text(tr('Пока нет проектов. Создай первый.'), style: TextStyle(color: k.muted))),
                   ),
-                for (final p in _items)
-                  Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    color: k.card,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    child: ListTile(
-                      leading: Icon(Icons.folder_rounded, color: kAccent),
-                      title: Text(p['name'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: (p['instructions'] as String? ?? '').isEmpty
-                          ? null
-                          : Text(p['instructions'], maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: k.muted)),
-                      trailing: Icon(Icons.chevron_right, color: k.muted),
-                      onTap: () async {
-                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProjectScreen(project: p)));
-                        _load();
-                      },
-                    ),
-                  ),
+                if (_items.isNotEmpty) _Shelf(items: _items, onOpen: (p) async {
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProjectScreen(project: p)));
+                  _load();
+                }),
               ]),
             ),
     );
@@ -155,7 +150,7 @@ Future<Map<String, dynamic>?> editProjectDialog(BuildContext context, {Map<Strin
   final ins = TextEditingController(text: project?['instructions'] ?? '');
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => GlassDialog(
       title: Text(project == null ? tr('Новый проект') : tr('Проект')),
       content: SizedBox(
         width: 460,
@@ -259,7 +254,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> _delete() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Удалить проект?')),
         content: Text(tr('Проект и все отчёты команды в нём удалятся навсегда.')),
         actions: [
@@ -350,7 +345,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
 Widget _statusIcon(String? s) => switch (s) {
       'done' => const Icon(Icons.task_alt_rounded, color: Colors.green),
-      'failed' => const Icon(Icons.error_outline_rounded, color: Colors.redAccent),
+      'failed' => const Icon(Icons.error_outline_rounded, color: kDanger),
       _ => const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
     };
 
@@ -462,7 +457,7 @@ class _RunScreenState extends State<RunScreen> with SingleTickerProviderStateMix
                                 shape: BoxShape.circle,
                                 color: switch (s['status']) {
                                   'done' => Colors.green,
-                                  'fail' => Colors.redAccent.withValues(alpha: 0.7),
+                                  'fail' => kDanger.withValues(alpha: 0.7),
                                   'work' => kAccent.withValues(alpha: 0.35 + 0.65 * _pulse.value),
                                   _ => k.muted.withValues(alpha: 0.25),
                                 },
@@ -548,5 +543,108 @@ class ReportView extends StatelessWidget {
       }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: out);
+  }
+}
+
+
+/// Проекты как книги на полке: корешок-цвет слева, название, под каждым рядом — полка.
+class _Shelf extends StatelessWidget {
+  const _Shelf({required this.items, required this.onOpen});
+  final List<Map<String, dynamic>> items;
+  final ValueChanged<Map<String, dynamic>> onOpen;
+
+  // Корешки — тёплые оттенки одной гаммы, без кислотных цветов
+  static const _spines = [
+    [Color(0xFFE8A86B), Color(0xFFB87442)],
+    [Color(0xFF8C5A33), Color(0xFF5E3B21)],
+    [Color(0xFFC9A27E), Color(0xFF8E6B4B)],
+    [Color(0xFF9A7B66), Color(0xFF5F4A3D)],
+    [Color(0xFFD08A5B), Color(0xFF94562E)],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      final cols = c.maxWidth > 900 ? 5 : c.maxWidth > 640 ? 4 : c.maxWidth > 400 ? 3 : 2;
+      const gap = 12.0;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      final rows = <Widget>[];
+      for (var i = 0; i < items.length; i += cols) {
+        final row = items.sublist(i, (i + cols).clamp(0, items.length));
+        rows.add(Column(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (var j = 0; j < row.length; j++) ...[
+              if (j > 0) const SizedBox(width: gap),
+              SizedBox(width: w, child: _Book(project: row[j], spine: _spines[(i + j) % _spines.length], onTap: () => onOpen(row[j]))),
+            ],
+          ]),
+          // Полка
+          Container(
+            height: 7,
+            margin: const EdgeInsets.only(top: 2, bottom: 22),
+            decoration: ShapeDecoration(
+              shape: smooth(4),
+              gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x388C5A33), Color(0x148C5A33)]),
+              shadows: const [BoxShadow(color: Color(0x40000000), blurRadius: 10, offset: Offset(0, 6))],
+            ),
+          ),
+        ]));
+      }
+      return Column(children: rows);
+    });
+  }
+}
+
+class _Book extends StatelessWidget {
+  const _Book({required this.project, required this.spine, required this.onTap});
+  final Map<String, dynamic> project;
+  final List<Color> spine;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = KColors.of(context);
+    final name = (project['name'] as String?) ?? '';
+    final about = (project['instructions'] as String?) ?? '';
+    return GestureDetector(
+      onTap: onTap,
+      child: AspectRatio(
+        aspectRatio: 0.92,
+        child: Container(
+          decoration: ShapeDecoration(
+            color: k.card,
+            shape: smooth(18, side: const BorderSide(color: kGlassBorder)),
+          ),
+          child: ClipRSuperellipse(
+            borderRadius: BorderRadius.circular(18),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // Корешок
+              Container(
+                width: 14,
+                decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: spine)),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Icon(PhosphorIconsRegular.bookOpen, size: 20, color: spine.first),
+                    const SizedBox(height: 10),
+                    Text(name, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, height: 1.25)),
+                    const SizedBox(height: 6),
+                    if (about.isNotEmpty)
+                      Expanded(
+                        child: Text(about, maxLines: 4, overflow: TextOverflow.fade, style: TextStyle(color: k.muted, fontSize: 12.5, height: 1.3)),
+                      )
+                    else
+                      const Spacer(),
+                    Align(alignment: Alignment.bottomRight, child: Icon(PhosphorIconsRegular.caretRight, size: 16, color: k.muted)),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 }

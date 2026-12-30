@@ -1,3 +1,5 @@
+import 'account_sheet.dart';
+import 'glass.dart';
 import 'dart:async';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:convert';
@@ -20,11 +22,9 @@ import 'config.dart';
 import 'file_preview.dart';
 import 'files.dart';
 import 'main.dart';
-import 'code_screen.dart';
 import 'obd.dart';
 import 'plugin_actions.dart';
 import 'plugins_screen.dart';
-import 'projects_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'tts_player.dart';
@@ -691,7 +691,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final ctrl = TextEditingController(text: c.title);
     final title = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Название чата')),
         content: TextField(controller: ctrl, autofocus: true, maxLength: 80),
         actions: [
@@ -712,12 +712,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _delete(Conv c) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Удалить чат?')),
         content: Text(tr('«{0}» и вся переписка в нём удалятся навсегда.', [c.title])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить'), style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Удалить'), style: TextStyle(color: kDanger))),
         ],
       ),
     );
@@ -789,20 +789,6 @@ class _ChatScreenState extends State<ChatScreen> {
               Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PluginsScreen()));
             }),
           ),
-          XmasTile(
-            kind: XmasKind.hat,
-            child: item(Icons.terminal, 'Kimaro Код', () {
-              _scaffold.currentState?.closeDrawer();
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CodeScreen()));
-            }),
-          ),
-          XmasTile(
-            kind: XmasKind.icicles,
-            child: item(Icons.folder_outlined, tr('Проекты'), () {
-              _scaffold.currentState?.closeDrawer();
-              Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProjectsScreen()));
-            }),
-          ),
           const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8), child: Divider()),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -821,7 +807,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: ListTile(
                           dense: true,
                           selected: sel,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          shape: smooth(20),
                           selectedTileColor: kAccent.withValues(alpha: 0.15),
                           selectedColor: Theme.of(context).colorScheme.onSurface,
                           title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15)),
@@ -829,12 +815,12 @@ class _ChatScreenState extends State<ChatScreen> {
                             _scaffold.currentState?.closeDrawer();
                             if (!sel) _open(c.id);
                           },
-                          trailing: PopupMenuButton<String>(
+                          trailing: GlassMenuButton<String>(
                             icon: Icon(Icons.more_horiz, size: 20, color: k.muted),
                             onSelected: (a) => a == 'rename' ? _rename(c) : _delete(c),
-                            itemBuilder: (_) => [
-                              PopupMenuItem(value: 'rename', child: Text(tr('Переименовать'))),
-                              PopupMenuItem(value: 'delete', child: Text(tr('Удалить'), style: TextStyle(color: Colors.redAccent))),
+                            items: () => [
+                              GlassMenuItem('rename', tr('Переименовать'), icon: Icons.edit_outlined),
+                              GlassMenuItem('delete', tr('Удалить'), icon: Icons.delete_outline, danger: true),
                             ],
                           ),
                         ),
@@ -844,7 +830,10 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           const Divider(),
           ListTile(
-            onTap: _openSettings,
+            onTap: () {
+              _scaffold.currentState?.closeDrawer();
+              showAccountSheet(context, name: _name, onSettings: _openSettings);
+            },
             leading: CircleAvatar(
               backgroundColor: kAccent,
               foregroundColor: kOnAccent,
@@ -887,7 +876,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_listening) {
       // Идёт запись: стоп (текст остаётся для правки) и отправить
       right = Row(mainAxisSize: MainAxisSize.min, children: [
-        _roundBtn(Icons.stop_rounded, () => _stopRecording(), bg: k.card, fg: Colors.redAccent, tooltip: tr('Остановить запись')),
+        _roundBtn(Icons.stop_rounded, () => _stopRecording(), bg: k.card, fg: kDanger, tooltip: tr('Остановить запись')),
         const SizedBox(width: 6),
         _roundBtn(Icons.arrow_upward_rounded, hasText ? () => _stopRecording(send: true) : null, tooltip: tr('Отправить')),
       ]);
@@ -937,7 +926,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             if (_listening)
-              _roundBtn(Icons.delete_outline_rounded, () => _stopRecording(discard: true), bg: k.card, fg: Colors.redAccent, tooltip: tr('Удалить запись'))
+              _roundBtn(Icons.delete_outline_rounded, () => _stopRecording(discard: true), bg: k.card, fg: kDanger, tooltip: tr('Удалить запись'))
             else
               _roundBtn(Icons.add, _attach, bg: k.card, fg: Theme.of(context).colorScheme.onSurface, tooltip: tr('Прикрепить')),
             const SizedBox(width: 6),
@@ -1061,7 +1050,7 @@ class _RecDotState extends State<_RecDot> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => FadeTransition(
         opacity: Tween(begin: 0.25, end: 1.0).animate(_c),
-        child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle)),
+        child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: kDanger, shape: BoxShape.circle)),
       );
 }
 
@@ -1132,7 +1121,7 @@ class _UserBubble extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 constraints: BoxConstraints(maxWidth: math.min(560, MediaQuery.of(context).size.width * 0.8)),
-                decoration: BoxDecoration(color: k.myBubble, borderRadius: BorderRadius.circular(20)),
+                decoration: ShapeDecoration(color: k.myBubble, shape: smooth(26)),
                 child: SelectableText(text, style: TextStyle(fontSize: 16, height: 1.35, color: k.onMyBubble)),
               ),
           ]),
@@ -1177,7 +1166,7 @@ class _BotMessage extends StatelessWidget {
               TextSeg(:final text) => Container(
                   margin: const EdgeInsets.symmetric(vertical: 2),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(color: k.botBubble, borderRadius: BorderRadius.circular(20)),
+                  decoration: ShapeDecoration(color: k.botBubble, shape: smooth(26)),
                   child: _LinkText(text, style: TextStyle(fontSize: 16, height: 1.4, color: msg.system ? k.muted : null)),
                 ),
               final CodeSeg c => _CodeBlock(
@@ -1242,7 +1231,7 @@ class _CodeBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
-      decoration: BoxDecoration(color: const Color(0xFF16161A), borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white10)),
+      decoration: ShapeDecoration(color: const Color(0xFF16161A), shape: smooth(18, side: const BorderSide(color: Colors.white10))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Container(
           padding: const EdgeInsetsDirectional.only(start: 12),
@@ -1441,7 +1430,7 @@ class _ImageCardState extends State<_ImageCard> {
       margin: const EdgeInsets.symmetric(vertical: 4),
       constraints: const BoxConstraints(maxWidth: 420),
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(18)),
+      decoration: ShapeDecoration(color: k.card, shape: smooth(22)),
       child: Stack(children: [
         body,
         if (_url != null)
@@ -1524,7 +1513,7 @@ class _DocCardState extends State<_DocCard> {
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.all(12),
       constraints: const BoxConstraints(maxWidth: 460),
-      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: colors.first.withValues(alpha: 0.45))),
+      decoration: ShapeDecoration(color: k.card, shape: smooth(20, side: BorderSide(color: colors.first.withValues(alpha: 0.45)))),
       child: Row(children: [
         Container(
           width: 46,
@@ -1576,7 +1565,7 @@ class _FileCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: k.card, borderRadius: BorderRadius.circular(16), border: Border.all(color: kAccent.withValues(alpha: 0.35))),
+      decoration: ShapeDecoration(color: k.card, shape: smooth(20, side: BorderSide(color: kAccent.withValues(alpha: 0.35)))),
       child: Row(children: [
         Container(
           width: 44,
@@ -1638,7 +1627,7 @@ class _TypingBubbleState extends State<_TypingBubble> with SingleTickerProviderS
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(color: k.botBubble, borderRadius: BorderRadius.circular(20)),
+        decoration: ShapeDecoration(color: k.botBubble, shape: smooth(26)),
         child: AnimatedBuilder(
           animation: _c,
           builder: (_, __) => Row(mainAxisSize: MainAxisSize.min, children: [

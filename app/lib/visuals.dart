@@ -283,7 +283,7 @@ class _KoreshOrbState extends State<KoreshOrb> with SingleTickerProviderStateMix
 /// Цвет «дырки» внутри колец шара: фон экрана, а если он прозрачный (стеклянная тема) — почти чёрный
 Color _solidBg(BuildContext context) {
   final c = Theme.of(context).scaffoldBackgroundColor;
-  return c.a < 1 ? const Color(0xFF060607) : c;
+  return c.a < 1 ? kBgDark : c;
 }
 
 /// Лого Orvena Digital (четыре плитки), рисуем сами — без внешних картинок.
@@ -670,20 +670,18 @@ class _GlassBackdropPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final r = Offset.zero & size;
-    canvas.drawRect(r, Paint()..color = const Color(0xFF060607));
-    void glow(Offset c, double radius, Color color) {
-      canvas.drawCircle(
-        c,
-        radius,
-        Paint()
-          ..shader = RadialGradient(colors: [color, color.withValues(alpha: 0)]).createShader(Rect.fromCircle(center: c, radius: radius)),
-      );
-    }
-
-    final w = size.width, h = size.height, m = math.max(w, h);
-    glow(Offset(w * 0.95, h * 0.08), m * 0.55, kAccent.withValues(alpha: 0.26));
-    glow(Offset(w * 0.05, h * 0.62), m * 0.5, const Color(0xFFFF5A1F).withValues(alpha: 0.16));
-    glow(Offset(w * 0.6, h * 1.02), m * 0.45, kOrange.withValues(alpha: 0.18));
+    // Графит, не чистый чёрный
+    canvas.drawRect(r, Paint()..color = kBgDark);
+    // Сверху — еле заметное тёплое свечение тёмного янтаря (#8C5A33, ~18%)
+    final c = Offset(size.width * 0.5, -size.height * 0.05);
+    final radius = math.max(size.width, size.height) * 0.75;
+    canvas.drawCircle(
+      c,
+      radius,
+      Paint()
+        ..shader = RadialGradient(colors: [const Color(0xFF8C5A33).withValues(alpha: 0.18), const Color(0x008C5A33)])
+            .createShader(Rect.fromCircle(center: c, radius: radius)),
+    );
   }
 
   @override

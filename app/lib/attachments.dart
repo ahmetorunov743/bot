@@ -1,4 +1,5 @@
 // Вложения: меню «Прикрепить», загрузка в приватный бакет uploads/<uid>/…, превью над полем ввода и в сообщениях.
+import 'glass.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -80,7 +81,7 @@ String _extOf(String name) => name.contains('.') ? name.split('.').last.toLowerC
 
 /// Красивое меню «Прикрепить». Возвращает выбранные файлы (или сообщение об ошибке через onError).
 Future<List<PendingAtt>> pickAttachments(BuildContext context, {required int room, required void Function(String) onError}) async {
-  final choice = await showModalBottomSheet<String>(
+  final choice = await showGlassSheet<String>(
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
@@ -266,7 +267,7 @@ class PendingStrip extends StatelessWidget {
                   decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(16)),
                   alignment: Alignment.center,
                   child: a.failed
-                      ? const Icon(Icons.error_outline_rounded, color: Colors.redAccent)
+                      ? const Icon(Icons.error_outline_rounded, color: kDanger)
                       : SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: kAccent)),
                 ),
               ),

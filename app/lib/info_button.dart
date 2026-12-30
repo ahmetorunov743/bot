@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'package:flutter/material.dart';
 
 import 'i18n.dart';
@@ -12,7 +13,7 @@ class InfoButton extends StatelessWidget {
   final double size;
 
   static void show(BuildContext context, String title, String body) {
-    showModalBottomSheet<void>(
+    showGlassSheet<void>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,

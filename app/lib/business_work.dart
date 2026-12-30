@@ -1,3 +1,4 @@
+import 'glass.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -198,7 +199,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, set) => AlertDialog(
+        builder: (ctx, set) => GlassDialog(
           title: Text(p == null ? tr('Новый объект') : tr('Объект')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -254,7 +255,7 @@ class _ProjectsPageState extends State<ProjectsPage> {
                   if (r['error'] != null) _snack(workError(r));
                   _load();
                 },
-                child: Text(tr('Убрать'), style: const TextStyle(color: Colors.redAccent)),
+                child: Text(tr('Убрать'), style: const TextStyle(color: kDanger)),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
             TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Сохранить'))),
@@ -338,7 +339,7 @@ class _TasksPageState extends State<TasksPage> {
     final details = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: Text(tr('Новая задача')),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: title, autofocus: true, maxLength: 200, decoration: InputDecoration(labelText: tr('Что сделать'))),
