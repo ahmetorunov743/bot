@@ -73,9 +73,9 @@ class _ThemePicker extends StatelessWidget {
           child: SegmentedButton<ThemeMode>(
             showSelectedIcon: false,
             segments: [
-              ButtonSegment(value: ThemeMode.system, label: Text(tr('Системная')), icon: const Icon(PhosphorIconsRegular.deviceMobile)),
-              ButtonSegment(value: ThemeMode.light, label: Text(tr('Светлая')), icon: const Icon(PhosphorIconsRegular.sun)),
-              ButtonSegment(value: ThemeMode.dark, label: Text(tr('Тёмная')), icon: const Icon(PhosphorIconsRegular.moon)),
+              ButtonSegment(value: ThemeMode.system, label: Text(tr('Системная'))),
+              ButtonSegment(value: ThemeMode.light, label: Text(tr('Светлая'))),
+              ButtonSegment(value: ThemeMode.dark, label: Text(tr('Тёмная'))),
             ],
             selected: {mode},
             onSelectionChanged: (s) => setThemeMode(s.first),

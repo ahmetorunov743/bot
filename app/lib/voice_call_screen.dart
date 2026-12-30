@@ -77,6 +77,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   // Голос звонка: выбирается прямо здесь, сохраняется в профиле
   String _voice = 'm_low';
   bool _switching = false;
+  bool _audioReady = false;
   static List<(String, String)> get _voices => [
         ('m_low', tr('Мужской низкий')),
         ('m_high', tr('Мужской высокий')),
@@ -153,6 +154,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     if (!mounted || _closing) return;
     _callId = null;
     _audio = LiveAudio();
+    _audioReady = false;
     _switching = false;
     await _start();
   }
@@ -160,12 +162,18 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
   // ---------- старт звонка ----------
 
   Future<void> _start() async {
+    // Микрофон, токен у сервера и динамик готовим одновременно — голос включается быстрее
+    final tokenF = supa.functions
+        .invoke('voice-token', body: {'action': 'token', 'conversation_id': _convId, 'lang': appLang.value})
+        .timeout(const Duration(seconds: 25));
+    final audioF = _audio.init().then((_) => _audioReady = true).catchError((_) {});
     // 1. Микрофон
     bool allowed = false;
     try {
       allowed = await _recorder.hasPermission();
     } catch (_) {}
     if (!allowed) {
+      tokenF.ignore();
       return _fail(
         kIsWeb
             ? tr('Нет доступа к микрофону 🎙️\nРазреши микрофон для сайта: значок замка слева от адреса → Микрофон.')
@@ -176,9 +184,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     // 2. Токен у нашего сервера (тут же проверяются лимиты)
     Map<String, dynamic> t;
     try {
-      final res = await supa.functions
-          .invoke('voice-token', body: {'action': 'token', 'conversation_id': _convId, 'lang': appLang.value})
-          .timeout(const Duration(seconds: 25));
+      final res = await tokenF;
       t = (res.data as Map).cast<String, dynamic>();
     } on FunctionException catch (e) {
       final d = e.details;
@@ -186,6 +192,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
     } catch (_) {
       return _fail(tr('Нет связи с сервером 😕 Проверь интернет.'));
     }
+    await audioF;
     if (!mounted || _closing) return;
     _callId = t['call_id'] as String?;
     _convId = (t['conversation_id'] as String?) ?? _convId;
@@ -233,7 +240,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> with SingleTickerProv
         });
       }
     };
-    await _audio.init();
+    if (!_audioReady) await _audio.init(); // обычно уже готов — включали вместе с токеном
 
     // Микрофон: 16 кГц PCM16 моно, с шумо- и эхоподавлением (иначе кореш слышит сам себя)
     final stream = await _recorder.startStream(

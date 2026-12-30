@@ -118,6 +118,7 @@ flutter:
   assets:
     - assets/fonts/Roboto-Regular.ttf
     - assets/sounds/
+    - assets/whats_new/
   fonts:
     - family: Roboto
       fonts:

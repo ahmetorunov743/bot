@@ -173,15 +173,16 @@ class _NavItem extends StatelessWidget {
 // ---------- «Новое»: что появилось в обновлениях ----------
 
 class WhatsNewEntry {
-  const WhatsNewEntry(this.build, this.version, this.title, this.points);
+  const WhatsNewEntry(this.build, this.version, this.title, this.points, {this.shots = const []});
   final int build;
   final String version, title;
   final List<String> points;
+  final List<String> shots; // скрины обновлённых мест: assets/whats_new/<имя>.jpg
 }
 
 /// Свежее — сверху. Поднял build в pubspec — добавь сюда запись, и у всех загорится точка на вкладке «Новое».
 const kWhatsNew = <WhatsNewEntry>[
-  WhatsNewEntry(29, '0.8.0', 'Новый дизайн', [
+  WhatsNewEntry(29, '0.8.0', 'Новый дизайн', shots: ['chat', 'projects', 'account', 'appearance', 'new'], [
     'Мягкая янтарная палитра и графитовый фон вместо резких цветов',
     'Стеклянные меню, шторки и диалоги, плавные углы как в iPhone',
     'Нижняя панель: Чат, Проекты, Код и Новое',
@@ -192,10 +193,10 @@ const kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(28, '0.7.9', 'Стекло везде', [
     'Полупрозрачные кнопки и карточки во всём приложении',
   ]),
-  WhatsNewEntry(27, '0.7.8', 'Новый экран подписки', [
+  WhatsNewEntry(27, '0.7.8', 'Новый экран подписки', shots: ['subscription'], [
     'Тарифы рядом на компьютере, «Подробнее» про Бизнес',
   ]),
-  WhatsNewEntry(26, '0.7.7', 'Плагины для всех', [
+  WhatsNewEntry(26, '0.7.7', 'Плагины для всех', shots: ['plugins'], [
     'GitHub, почта, Google Диск, Spotify и Figma — на любом тарифе',
     'Диагностика машин — в Pro и Бизнесе',
   ]),
@@ -286,6 +287,31 @@ class _WhatsNewCard extends StatelessWidget {
               Expanded(child: Text(tr(p), style: const TextStyle(fontSize: 15, height: 1.4))),
             ]),
           ),
+        // Скрины того места, где обновление: листаются вбок, по нажатию — на весь экран
+        if (entry.shots.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 230,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: entry.shots.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 10),
+              itemBuilder: (context, i) {
+                final path = 'assets/whats_new/${entry.shots[i]}.jpg';
+                return GestureDetector(
+                  onTap: () => _openShot(context, entry.shots, i),
+                  child: Container(
+                    decoration: ShapeDecoration(shape: smooth(18, side: const BorderSide(color: kGlassBorder))),
+                    child: ClipRSuperellipse(
+                      borderRadius: BorderRadius.circular(18),
+                      child: Image.asset(path, height: 230, fit: BoxFit.cover, cacheHeight: 460),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ]),
     );
   }
@@ -295,4 +321,32 @@ class _WhatsNewCard extends StatelessWidget {
 void openWhatsNew(BuildContext context) {
   markWhatsNewRead();
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => const WhatsNewScreen()));
+}
+
+/// Скрин на весь экран, листается вбок
+void _openShot(BuildContext context, List<String> shots, int start) {
+  Navigator.of(context).push(PageRouteBuilder(
+    opaque: false,
+    barrierColor: Colors.black.withValues(alpha: 0.9),
+    pageBuilder: (ctx, _, __) => GestureDetector(
+      onTap: () => Navigator.of(ctx).pop(),
+      child: SafeArea(
+        child: PageView(
+          controller: PageController(initialPage: start),
+          children: [
+            for (final s in shots)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Center(
+                  child: ClipRSuperellipse(
+                    borderRadius: BorderRadius.circular(26),
+                    child: InteractiveViewer(child: Image.asset('assets/whats_new/$s.jpg')),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  ));
 }

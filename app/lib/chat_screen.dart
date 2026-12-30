@@ -895,7 +895,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _MicButton(listening: false, onTap: _toggleMic),
         const SizedBox(width: 6),
         // Звонок — внизу, рядом с микрофоном
-        _roundBtn(Icons.call_rounded, _call, bg: k.card, fg: kAccent, tooltip: tr('Позвонить корешу')),
+        VoiceModeButton(onTap: _call, tooltip: tr('Голосовой режим')),
       ]);
     }
     return SafeArea(
@@ -1642,6 +1642,75 @@ class _TypingBubbleState extends State<_TypingBubble> with SingleTickerProviderS
                 ),
               ),
           ]),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Кнопка голосового режима: стеклянный круг с «волной» звука в янтаре (вместо трубки).
+/// Полоски тихо «дышат», чтобы было видно, что это живой голос.
+class VoiceModeButton extends StatefulWidget {
+  const VoiceModeButton({super.key, required this.onTap, this.tooltip});
+  final VoidCallback? onTap;
+  final String? tooltip;
+
+  @override
+  State<VoiceModeButton> createState() => _VoiceModeButtonState();
+}
+
+class _VoiceModeButtonState extends State<VoiceModeButton> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat(reverse: true);
+  static const _bars = [0.30, 0.55, 0.80, 1.0, 0.80, 0.55, 0.30];
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Tooltip(
+      message: widget.tooltip ?? '',
+      child: Semantics(
+        button: true,
+        label: widget.tooltip,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(
+                colors: dark
+                    ? [kAccentDeep.withValues(alpha: 0.45), const Color(0xFF17171C)]
+                    : [kAccent.withValues(alpha: 0.25), Colors.white],
+              ),
+              border: Border.all(color: kAccent.withValues(alpha: 0.45), width: 1),
+              boxShadow: [BoxShadow(color: kAccent.withValues(alpha: dark ? 0.22 : 0.15), blurRadius: 12)],
+            ),
+            child: AnimatedBuilder(
+              animation: _c,
+              builder: (_, __) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var i = 0; i < _bars.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Container(
+                    width: 2.6,
+                    // Средние полоски качаются сильнее крайних, со сдвигом по фазе
+                    height: 20 * _bars[i] * (0.82 + 0.18 * (i.isEven ? _c.value : 1 - _c.value)),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(2),
+                      gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [kAccent, kOrange]),
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          ),
         ),
       ),
     );
