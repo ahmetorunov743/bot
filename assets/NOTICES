@@ -2444,11 +2444,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 --------------------------------------------------------------------------------
 cross_file
+cupertino_ui
 file_selector_linux
 file_selector_macos
 file_selector_platform_interface
 file_selector_windows
 flutter_plugin_android_lifecycle
+google_fonts
 google_sign_in_android
 google_sign_in_ios
 google_sign_in_web
@@ -2459,6 +2461,7 @@ in_app_purchase
 in_app_purchase_android
 in_app_purchase_storekit
 listen
+material_ui
 path_provider_android
 path_provider_foundation
 shared_preferences
