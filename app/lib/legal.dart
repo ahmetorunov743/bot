@@ -47,6 +47,22 @@ class LegalScreen extends StatelessWidget {
               child: Text(tr('Редакция от {0}', [legalDate]), style: TextStyle(color: k.muted)),
             ),
           for (final (h, body) in sections) ...[
+            // Фото основателя — над разделом «Основатель»
+            if (doc == LegalDoc.about && (h == 'Основатель' || h == 'Founder')) ...[
+              Center(
+                child: Container(
+                  decoration: ShapeDecoration(
+                    shape: smooth(28, side: BorderSide(color: kAccent.withValues(alpha: 0.35))),
+                    shadows: const [BoxShadow(color: Color(0x59000000), blurRadius: 30, offset: Offset(0, 8))],
+                  ),
+                  child: ClipRSuperellipse(
+                    borderRadius: BorderRadius.circular(28),
+                    child: Image.asset('assets/about/founder.jpg', width: 260, height: 325, fit: BoxFit.cover, cacheWidth: 720),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             Text(h, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
             Text(body, style: const TextStyle(fontSize: 15.5, height: 1.45)),
