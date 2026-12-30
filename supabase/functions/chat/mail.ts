@@ -51,6 +51,23 @@ const HOST_RE = /^(?=.{4,253}$)(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
 export function validHost(h: string): boolean {
   return HOST_RE.test(h) && !/(^|\.)(localhost|local|internal|lan|home|corp|supabase\.co|supabase\.in)$/i.test(h);
 }
+/** Имя почтового сервера не должно указывать на внутренний/частный адрес (защита от обхода через DNS) */
+const PRIVATE_V4 = /^(0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|22[4-9]\.|2[3-5]\d\.)/;
+function privateIp(ip: string): boolean {
+  const v = ip.toLowerCase();
+  if (v.includes(":")) return v === "::1" || v === "::" || /^(fc|fd|fe8|fe9|fea|feb)/.test(v) || v.startsWith("::ffff:") && PRIVATE_V4.test(v.slice(7));
+  return PRIVATE_V4.test(v);
+}
+export async function publicHost(h: string): Promise<boolean> {
+  if (!validHost(h)) return false;
+  const ips: string[] = [];
+  for (const t of ["A", "AAAA"] as const) {
+    try {
+      ips.push(...(await Deno.resolveDns(h, t)));
+    } catch { /* нет записей этого типа или DNS недоступен */ }
+  }
+  return !ips.some(privateIp);
+}
 export const EMAIL_RE = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}$/;
 
 export type Account = { email: string; imap_host: string; smtp_host: string | null; username: string; pass: string };
@@ -62,6 +79,7 @@ class Imap {
   private tag = 0;
 
   async open(host: string) {
+    if (!(await publicHost(host))) throw new Error("недопустимый адрес почтового сервера");
     this.conn = await Deno.connectTls({ hostname: host, port: 993 });
     await this.line(); // приветствие
   }
@@ -224,6 +242,7 @@ export async function readMail(a: Account, uid: number): Promise<ReadMail> {
 // ---------- SMTP (465, TLS) ----------
 async function smtpSend(a: Account, to: string[], cc: string[], raw: string) {
   if (!a.smtp_host) throw new Error("у этого ящика отправка с сервера недоступна (только чтение)");
+  if (!(await publicHost(a.smtp_host))) throw new Error("недопустимый адрес почтового сервера");
   const conn = await Deno.connectTls({ hostname: a.smtp_host, port: 465 });
   let buf = "";
   const read = async (): Promise<string> => {

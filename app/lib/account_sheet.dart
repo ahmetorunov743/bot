@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin_screen.dart';
 import 'appearance_screen.dart';
 import 'glass.dart';
 import 'i18n.dart';
@@ -132,6 +133,18 @@ class _AccountSheetState extends State<_AccountSheet> {
           _Item(PhosphorIconsRegular.crown, tr('Подписка'), () => widget.onOpen(const SubscriptionScreen())),
           _Item(PhosphorIconsRegular.puzzlePiece, tr('Плагины'), () => widget.onOpen(const PluginsScreen())),
         ]),
+        // Только для владельца: права проверяет сервер
+        FutureBuilder<bool>(
+          future: isAdmin(),
+          builder: (_, snap) => snap.data == true
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: _Group(children: [
+                    _Item(Icons.admin_panel_settings_outlined, tr('Админ'), () => widget.onOpen(const AdminScreen())),
+                  ]),
+                )
+              : const SizedBox.shrink(),
+        ),
         const SizedBox(height: 12),
         _Group(children: [
           _Item(PhosphorIconsRegular.lifebuoy, tr('Техподдержка'), widget.onSupport),

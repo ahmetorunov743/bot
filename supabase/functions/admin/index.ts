@@ -61,7 +61,20 @@ Deno.serve(withCors(async (req) => {
   } catch { /* пусто */ }
   const action = String(b.action ?? "");
 
-  if (action === "me") return json({ ok: true });
+  if (action === "me") {
+    const { data: p } = await admin.from("profiles").select("plan").eq("id", me).maybeSingle();
+    return json({ ok: true, plan: p?.plan ?? "free" });
+  }
+
+  // Тестовый тариф для себя: админ переключает свой тариф, чтобы проверить приложение глазами любого клиента
+  if (action === "set_my_plan") {
+    const plan = ["free", "plus", "pro", "business_director", "business_member"].includes(b.plan) ? b.plan : null;
+    if (!plan) return json({ error: "bad" }, 400);
+    const { error } = await admin.from("profiles")
+      .update({ plan, plan_until: null, plan_source: "manual", is_premium: false }).eq("id", me);
+    console.log("admin: set_my_plan", me, plan);
+    return error ? json({ error: "db" }, 500) : json({ ok: true, plan });
+  }
 
   if (action === "stats") {
     const since30 = new Date(Date.now() - 30 * 86400_000).toISOString();

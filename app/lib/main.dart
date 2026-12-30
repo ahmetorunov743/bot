@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'business_data.dart';
+import 'admin_screen.dart';
 import 'auth_screen.dart';
 import 'new_password_screen.dart';
 import 'billing.dart';
@@ -116,6 +117,7 @@ class _StartGateState extends State<StartGate> {
     // Анонимные сессии из старых версий больше не пускаем — нужен аккаунт
     final uid = (user == null || user.isAnonymous) ? null : user.id;
     if (uid == _uid && _profile != null) return;
+    resetAdminCache(); // сменился аккаунт — права админа спросим заново
     // Google Play: подтянуть покупки и продления подписки (только Android)
     if (uid != null && Billing.supported) {
       unawaited(Billing.instance.init().then((_) => Billing.instance.sync()));
