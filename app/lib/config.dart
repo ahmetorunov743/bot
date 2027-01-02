@@ -7,7 +7,7 @@ const supabaseAnonKey =
 // Версия, которая показывается внизу настроек
 const appVersion = '0.8.0';
 // Номер сборки — ДОЛЖЕН совпадать с цифрой после + в pubspec.yaml (по нему проверка обновлений)
-const appBuild = 29;
+const appBuild = 30;
 const appChannel = 'Beta';
 const legalDate = '20.12.2026';
 
